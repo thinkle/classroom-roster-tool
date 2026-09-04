@@ -163,8 +163,11 @@ function scheduledArchiveSISSyncClasses() {
 
   const table = getSISClassesTable();
   const termRows = readTermArchiveSettings();
-  const configuredBatchSize = Number(getSyncSetting("archiveBatchSize", "100"));
-  const batchSize = Number.isFinite(configuredBatchSize) && configuredBatchSize > 0 ? Math.floor(configuredBatchSize) : 100;
+
+  // No cap and no clock. Work through everything, writing each row as it is
+  // handled, and let Apps Script stop us whenever it feels like it -- whatever
+  // we did not reach still has archiveProcessedAt blank, so the next run picks
+  // it up. A failed course is recorded and retried rather than ending the run.
   // A course the teacher never accepted usually cannot be moved straight to
   // ARCHIVED, so by default we record it and move on rather than spending a
   // call we expect to fail. Flip this on to attempt them anyway.
@@ -173,7 +176,7 @@ function scheduledArchiveSISSyncClasses() {
 
   const summary = {
     eligible: 0, attempted: 0, processed: 0, archived: 0, alreadyArchived: 0,
-    failed: 0, deferred: 0, skippedWithoutApiCall: 0, lookups: 0, batchSize
+    failed: 0, skippedWithoutApiCall: 0, lookups: 0
   };
 
   // First pass: work out which courses are due, so the listing can be told
@@ -198,9 +201,8 @@ function scheduledArchiveSISSyncClasses() {
     let state = courseStates[gcId];
 
     if (!state) {
-      // Not in the listing. Only these lookups are rate-limited by batchSize;
-      // states we already know cost nothing.
-      if (summary.lookups >= batchSize) { summary.deferred += 1; continue; }
+      // Not in the listing, so pay for a direct lookup. States we already know
+      // cost nothing, which is why this is rare.
       summary.lookups += 1;
       try {
         const course = Classroom.Courses.get(gcId);
@@ -244,7 +246,6 @@ function scheduledArchiveSISSyncClasses() {
       continue;
     }
 
-    if (summary.attempted >= batchSize) { summary.deferred += 1; continue; }
     summary.attempted += 1;
 
     try {

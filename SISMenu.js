@@ -354,7 +354,6 @@ function menuRefreshSISCourseStates() {
     });
   }
   if (res.notCreated) { lines.push("", `Rows with no course yet: ${res.notCreated}`); }
-  if (res.deferred) { lines.push(`Deferred to next run: ${res.deferred}`); }
   if (res.errors) { lines.push(`Lookup errors (see gcStateError): ${res.errors}`); }
   lines.push(...describeCourseStateListing(res.listing));
   ui.alert("Google Classroom Course States", lines.join("\n"), ui.ButtonSet.OK);
@@ -428,9 +427,8 @@ function menuArchiveEligibleCoursesNow() {
       `Left in other states: ${res.processed - res.archived - res.alreadyArchived}`,
       `Settled without an API call: ${res.skippedWithoutApiCall}`,
       `Per-course state lookups needed: ${res.lookups}`,
+      `Failed (will retry next run): ${res.failed}`,
       ...describeCourseStateListing(res.listing),
-      `Failed: ${res.failed}`,
-      `Deferred to next run (batch size ${res.batchSize}): ${res.deferred}`,
       "",
       "Per-course detail is in the archiveResult / archiveError columns of SIS Classes."
     ].join("\n"),

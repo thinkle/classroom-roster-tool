@@ -39,11 +39,8 @@ function initializeSyncSettings() {
     { key: "defaultCourseState", value: "PROVISIONED", description: "Default Classroom courseState for new courses" },
     { key: "autoAddStudents", value: "false", description: "Whether to auto-add students when allow date passes" },
     { key: "archiveGraceDays", value: "21", description: "Days after a term ends before its Classrooms are archived" },
-    { key: "archiveBatchSize", value: "100", description: "Maximum courses handled by each daily archive run" },
-    { key: "courseStateBatchSize", value: "300", description: "Maximum per-course state lookups per refresh run" },
     { key: "archiveProvisionedCourses", value: "false", description: "Attempt to archive courses the teacher never accepted (usually rejected by the Classroom API)" },
-    { key: "courseStateIdlePages", value: "3", description: "Give up on a course-listing sweep after this many pages containing none of the courses we want" },
-    { key: "courseStateFlushEvery", value: "25", description: "Write course-state progress to the sheet after this many per-course lookups" }
+    { key: "courseStateIdlePages", value: "3", description: "Give up on a course-listing sweep after this many pages containing none of the courses we want" }
   ];
   defaults.forEach(d => {
     if (!table.hasRow(d.key)) { table.updateRow(d); }

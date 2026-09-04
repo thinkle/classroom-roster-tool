@@ -159,16 +159,17 @@ function refreshSISCourseStates() {
     if (col[key] === -1) throw new Error(`SIS Classes sheet is missing the ${key} column`);
   });
 
-  const configuredBatchSize = Number(getSyncSetting("courseStateBatchSize", "300"));
-  const batchSize = Number.isFinite(configuredBatchSize) && configuredBatchSize > 0
-    ? Math.floor(configuredBatchSize) : 300;
-
-  // Working copies of the three columns we write, seeded with what is already
-  // there so untouched rows keep their values.
   const dataRows = values.slice(1);
-  const outState = dataRows.map(row => row[col.state]);
-  const outCheckedAt = dataRows.map(row => row[col.checkedAt]);
-  const outError = dataRows.map(row => row[col.error]);
+
+  // Written per row as we go, not accumulated: the loop makes API calls, and a
+  // run Apps Script kills part way through must leave behind everything it had
+  // already resolved.
+  const writeRow = function (index, state, error) {
+    const sheetRow = index + 2;
+    if (state !== null) { sheet.getRange(sheetRow, col.state + 1).setValue(state); }
+    sheet.getRange(sheetRow, col.checkedAt + 1).setValue(new Date().toISOString());
+    sheet.getRange(sheetRow, col.error + 1).setValue(error || "");
+  };
 
   const summary = {
     totalRows: 0,
@@ -177,7 +178,6 @@ function refreshSISCourseStates() {
     changed: 0,
     fromListing: 0,
     fromLookup: 0,
-    deferred: 0,
     errors: 0,
     states: emptySISCourseStateTally(),
     // "How many teachers actually archive their own courses?" is a question
@@ -202,23 +202,6 @@ function refreshSISCourseStates() {
   const listedStates = listing.states;
   summary.listing = listing.stats;
 
-  const now = new Date().toISOString();
-
-  // Persist progress as we go. When every state came from the listing this
-  // loop is pure in-memory and flushes once at the end; when we have to fall
-  // back to per-course lookups the run becomes API-bound, and a timeout must
-  // not throw away the courses we already resolved.
-  const configuredFlushEvery = Number(getSyncSetting("courseStateFlushEvery", "25"));
-  const flushEvery = Number.isFinite(configuredFlushEvery) && configuredFlushEvery > 0
-    ? Math.floor(configuredFlushEvery) : 25;
-  let flushes = 0;
-  const flush = function () {
-    sheet.getRange(2, col.state + 1, outState.length, 1).setValues(outState.map(v => [v]));
-    sheet.getRange(2, col.checkedAt + 1, outCheckedAt.length, 1).setValues(outCheckedAt.map(v => [v]));
-    sheet.getRange(2, col.error + 1, outError.length, 1).setValues(outError.map(v => [v]));
-    flushes += 1;
-  };
-
   for (const index of pending) {
     const gcId = String(dataRows[index][col.gcId]).trim();
     let state = listedStates[gcId];
@@ -226,7 +209,6 @@ function refreshSISCourseStates() {
     if (state) {
       summary.fromListing += 1;
     } else {
-      if (summary.fromLookup >= batchSize) { summary.deferred += 1; continue; }
       try {
         const course = Classroom.Courses.get(gcId);
         state = String((course && course.courseState) || "").toUpperCase() || "UNKNOWN";
@@ -238,10 +220,8 @@ function refreshSISCourseStates() {
           // but record why, so the failure is visible in the sheet.
           const message = (error && error.message) ? error.message : String(error);
           summary.errors += 1;
-          outError[index] = message;
-          outCheckedAt[index] = now;
+          writeRow(index, null, message);
           console.warn(`[Course State] Lookup failed for ${dataRows[index][col.sisClassId]} (${gcId}): ${message}`);
-          if (summary.fromLookup % flushEvery === 0) { flush(); }
           continue;
         }
       }
@@ -259,15 +239,10 @@ function refreshSISCourseStates() {
     if (String(dataRows[index][col.state] || "").toUpperCase() !== state) {
       summary.changed += 1;
     }
-    outState[index] = state;
-    outCheckedAt[index] = now;
-    outError[index] = "";
+    writeRow(index, state, "");
     summary.checked += 1;
-    if (summary.fromLookup && summary.fromLookup % flushEvery === 0) { flush(); }
   }
 
-  flush();
-  summary.flushes = flushes;
   clearSISClassCache();
 
   const invited = summary.states.ACTIVE + summary.states.PROVISIONED + summary.states.DECLINED;
