@@ -34,6 +34,8 @@ function SISClassesSheet() {
         "archiveProcessedAt",
         "archiveResult",
         "archiveError",
+        "gcStateCheckedAt",
+        "gcStateError",
       ],
       format: function (sheet) {
         const lastColumn = Math.max(1, sheet.getLastColumn());

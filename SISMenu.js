@@ -15,6 +15,8 @@ function setupTermMenus(ui) {
     .addItem("Add Students - IACS", "addSISSyncStudents")
     .addItem("Add Teachers - IACS", "addSISSyncTeachers")
     .addSeparator()
+    .addItem("Refresh Course States", "menuRefreshSISCourseStates")
+    .addSeparator()
     .addItem("Backfill Archive Dates", "menuBackfillArchiveDates")
     .addItem("Preview Courses To Archive", "menuPreviewArchiveEligibleCourses")
     .addItem("Archive Eligible Courses Now", "menuArchiveEligibleCoursesNow")
@@ -308,6 +310,38 @@ function menuApplySISConditionalFormatting() {
   return res;
 }
 
+function menuRefreshSISCourseStates() {
+  const res = refreshSISCourseStates();
+  const ui = SpreadsheetApp.getUi();
+  const s = res.states || {};
+  const lines = [
+    `Checked ${res.checked} of ${res.totalRows} synced course(s); ${res.changed} state(s) had changed.`,
+    "",
+    `Accepted (ACTIVE):            ${s.ACTIVE || 0}`,
+    `Awaiting teacher (PROVISIONED): ${s.PROVISIONED || 0}`,
+    `Rejected (DECLINED):          ${s.DECLINED || 0}`,
+    `Archived:                     ${s.ARCHIVED || 0}`,
+    `Suspended:                    ${s.SUSPENDED || 0}`,
+    `Deleted in Classroom:         ${s.NOT_FOUND || 0}`
+  ];
+  if (res.acceptanceRate !== null && typeof res.acceptanceRate !== "undefined") {
+    lines.push("", `Acceptance rate: ${res.acceptanceRate}% of ${res.invited} invited`);
+  }
+  const years = Object.keys(res.byYear || {}).sort();
+  if (years.length) {
+    lines.push("", "By school year (archived / active / awaiting / declined):");
+    years.forEach(year => {
+      const y = res.byYear[year];
+      lines.push(`  ${year}: ${y.ARCHIVED || 0} / ${y.ACTIVE || 0} / ${y.PROVISIONED || 0} / ${y.DECLINED || 0}`);
+    });
+  }
+  if (res.notCreated) { lines.push("", `Rows with no course yet: ${res.notCreated}`); }
+  if (res.deferred) { lines.push(`Deferred to next run: ${res.deferred}`); }
+  if (res.errors) { lines.push(`Lookup errors (see gcStateError): ${res.errors}`); }
+  ui.alert("Google Classroom Course States", lines.join("\n"), ui.ButtonSet.OK);
+  return res;
+}
+
 // ===== Archive handlers =====
 
 function menuBackfillArchiveDates() {
@@ -322,29 +356,40 @@ function menuBackfillArchiveDates() {
 
 function menuPreviewArchiveEligibleCourses() {
   const res = previewArchiveEligibleCourses();
+  const ui = SpreadsheetApp.getUi();
   const lines = [
-    `Would archive now: ${res.eligible}`,
+    `Past their archive date: ${res.dueForArchive}`,
+    "",
+    `  Sync would archive:            ${res.wouldArchive}`,
+    `  Teachers already archived:     ${res.alreadyArchivedByTeacher}`,
+    `  State not in listing:          ${res.stateUnknown}`,
+    "",
+    "Current state of those courses:",
+    ...Object.keys(res.byState).sort().map(k => `  ${k}: ${res.byState[k]}`),
+    "",
     `Not yet due: ${res.notYetDue}`,
     `No archive date resolved: ${res.noArchiveDate}`,
-    `Already processed: ${res.alreadyProcessed}`
+    `Already processed by sync: ${res.alreadyProcessed}`
   ];
   if (res.examples.length) {
-    lines.push("", "Examples:", ...res.examples.map(e => `  ${e}`));
+    lines.push("", "Examples of what would be archived:", ...res.examples.map(e => `  ${e}`));
   }
-  SpreadsheetApp.getUi().alert("Courses To Archive (dry run)", lines.join("\n"), SpreadsheetApp.getUi().ButtonSet.OK);
+  ui.alert("Courses To Archive (dry run)", lines.join("\n"), ui.ButtonSet.OK);
   return res;
 }
 
 function menuArchiveEligibleCoursesNow() {
   const ui = SpreadsheetApp.getUi();
   const preview = previewArchiveEligibleCourses();
-  if (!preview.eligible) {
+  if (!preview.wouldArchive && !preview.stateUnknown) {
     ui.alert("Nothing to archive right now. Use \u201cPreview Courses To Archive\u201d for details.");
     return preview;
   }
   const confirmed = ui.alert(
     "Archive courses in Google Classroom?",
-    `This will archive ${preview.eligible} Google Classroom course(s). ` +
+    `This will archive ${preview.wouldArchive} Google Classroom course(s)` +
+    (preview.stateUnknown ? `, plus up to ${preview.stateUnknown} whose state must be looked up first` : "") +
+    `. ${preview.alreadyArchivedByTeacher} more are already archived and will just be recorded. ` +
     "Archived courses become read-only for teachers and students. Continue?",
     ui.ButtonSet.YES_NO
   );
@@ -361,6 +406,8 @@ function menuArchiveEligibleCoursesNow() {
       `Archived: ${res.archived}`,
       `Already archived: ${res.alreadyArchived}`,
       `Left in other states: ${res.processed - res.archived - res.alreadyArchived}`,
+      `Settled without an API call: ${res.skippedWithoutApiCall}`,
+      `Per-course state lookups needed: ${res.lookups}`,
       `Failed: ${res.failed}`,
       `Deferred to next run (batch size ${res.batchSize}): ${res.deferred}`,
       "",

@@ -3,11 +3,17 @@
 // Shared conditional-formatting vocabulary for the SIS sync sheets, so the
 // same state means the same color everywhere.
 //
-//   good      green  - live/healthy: ACTIVE or PROVISIONED course, created row
+//   good      green  - live and accepted: ACTIVE course, created row
 //   neutral   grey   - done and closed out: ARCHIVED course, archived row
-//   attention yellow - not finished, not broken: pending, unexpected state
-//   error     red    - failed sync or a recorded error message
+//   attention yellow - waiting on someone: PROVISIONED (the teacher has not
+//                      accepted the invitation yet), pending sync
+//   error     red    - failed sync, DECLINED/SUSPENDED/deleted course, or a
+//                      recorded error message
 //   dryRun    purple - preview/test rows that never touched Classroom
+//
+// PROVISIONED is deliberately yellow rather than green. Nothing in the sync
+// promotes a course out of PROVISIONED -- only a teacher accepting it does --
+// so it marks an outstanding invitation, not a healthy steady state.
 const SIS_STATUS_COLORS = {
   good: "#d9ead3",
   neutral: "#efefef",
@@ -74,9 +80,13 @@ function buildSISClassesFormatRules(sheet) {
   const courseState = rangeFor("gcCourseState");
   if (courseState) {
     rules.push(sisRuleTextEquals(courseState, "ACTIVE", C.good));
-    rules.push(sisRuleTextEquals(courseState, "PROVISIONED", C.good));
     rules.push(sisRuleTextEquals(courseState, "ARCHIVED", C.neutral));
+    rules.push(sisRuleTextEquals(courseState, "PROVISIONED", C.attention));
+    rules.push(sisRuleTextEquals(courseState, "UNKNOWN", C.attention));
     rules.push(sisRuleTextEquals(courseState, "DECLINED", C.error));
+    rules.push(sisRuleTextEquals(courseState, "SUSPENDED", C.error));
+    // Ours, not Google's: the course was deleted in Classroom.
+    rules.push(sisRuleTextEquals(courseState, "NOT_FOUND", C.error));
   }
 
   const syncStatus = rangeFor("syncStatus");
@@ -96,7 +106,7 @@ function buildSISClassesFormatRules(sheet) {
     rules.push(sisRuleTextStartsWith(archiveResult, "left_", C.attention));
   }
 
-  ["syncError", "archiveError"].forEach(header => {
+  ["syncError", "archiveError", "gcStateError"].forEach(header => {
     const range = rangeFor(header);
     if (range) { rules.push(sisRuleNotEmpty(range, C.error)); }
   });

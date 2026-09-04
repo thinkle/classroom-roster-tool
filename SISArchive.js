@@ -1,4 +1,4 @@
-/* global SpreadsheetApp, ScriptApp, Classroom, getSyncSetting, getSISClassesTable, clearSISClassCache, logOperation */
+/* global SpreadsheetApp, ScriptApp, Classroom, getSyncSetting, getSISClassesTable, clearSISClassCache, logOperation, fetchVisibleCourseStates, isNotFoundError */
 
 const SIS_ARCHIVE_TERM_COLUMN = "archiveCoursesAfter";
 const SIS_ARCHIVE_CLASS_COLUMNS = ["archiveProcessedAt", "archiveResult", "archiveError"];
@@ -165,8 +165,21 @@ function scheduledArchiveSISSyncClasses() {
   const termRows = readTermArchiveSettings();
   const configuredBatchSize = Number(getSyncSetting("archiveBatchSize", "100"));
   const batchSize = Number.isFinite(configuredBatchSize) && configuredBatchSize > 0 ? Math.floor(configuredBatchSize) : 100;
+  // A course the teacher never accepted usually cannot be moved straight to
+  // ARCHIVED, so by default we record it and move on rather than spending a
+  // call we expect to fail. Flip this on to attempt them anyway.
+  const archiveProvisioned = getSyncSetting("archiveProvisionedCourses", "false") === "true";
   const now = new Date();
-  const summary = { eligible: 0, attempted: 0, processed: 0, archived: 0, alreadyArchived: 0, failed: 0, deferred: 0, batchSize };
+
+  // One paginated listing instead of a Courses.get per eligible course. With
+  // Classroom admin rights this covers everything, so the per-course lookup
+  // below is only a safety net.
+  const courseStates = fetchVisibleCourseStates();
+
+  const summary = {
+    eligible: 0, attempted: 0, processed: 0, archived: 0, alreadyArchived: 0,
+    failed: 0, deferred: 0, skippedWithoutApiCall: 0, lookups: 0, batchSize
+  };
 
   for (const row of table) {
     if (!row || row.sisClassId === "sisClassId") continue;
@@ -175,50 +188,77 @@ function scheduledArchiveSISSyncClasses() {
     const archiveDate = resolveArchiveDateForClassRow(row, termRows);
     if (!archiveDate || now.getTime() < archiveDate.getTime()) continue;
     summary.eligible += 1;
-    if (summary.attempted >= batchSize) {
-      summary.deferred += 1;
+
+    const gcId = String(row.gcId);
+    let state = courseStates[gcId];
+
+    if (!state) {
+      // Not in the listing. Only these lookups are rate-limited by batchSize;
+      // states we already know cost nothing.
+      if (summary.lookups >= batchSize) { summary.deferred += 1; continue; }
+      summary.lookups += 1;
+      try {
+        const course = Classroom.Courses.get(gcId);
+        state = String((course && course.courseState) || "").toUpperCase() || "UNKNOWN";
+      } catch (error) {
+        if (isNotFoundError(error)) {
+          state = "NOT_FOUND";
+        } else {
+          summary.failed += 1;
+          markArchiveResult(table, row, {
+            archiveResult: "failed",
+            archiveError: error && error.message ? error.message : String(error)
+          });
+          continue;
+        }
+      }
+    }
+
+    const processedAt = new Date().toISOString();
+
+    // Everything except an actual archive patch is decided from state we
+    // already have, with no further API call.
+    if (state !== "ACTIVE" && !(state === "PROVISIONED" && archiveProvisioned)) {
+      let result;
+      if (state === "ARCHIVED") {
+        result = "already_archived";
+        summary.alreadyArchived += 1;
+      } else if (state === "NOT_FOUND") {
+        result = "not_found";
+      } else {
+        result = `left_${state.toLowerCase()}`;
+      }
+      markArchiveResult(table, row, {
+        gcCourseState: state,
+        archiveProcessedAt: processedAt,
+        archiveResult: result,
+        archiveError: ""
+      });
+      summary.skippedWithoutApiCall += 1;
+      summary.processed += 1;
       continue;
     }
+
+    if (summary.attempted >= batchSize) { summary.deferred += 1; continue; }
     summary.attempted += 1;
 
     try {
-      const course = Classroom.Courses.get(String(row.gcId));
-      const state = String(course.courseState || "").toUpperCase();
-      const processedAt = new Date().toISOString();
-
-      if (state === "ARCHIVED") {
-        markArchiveResult(table, row, {
-          gcCourseState: "ARCHIVED",
-          archiveProcessedAt: processedAt,
-          archiveResult: "already_archived",
-          archiveError: ""
-        });
-        summary.alreadyArchived += 1;
-      } else if (state === "ACTIVE" || state === "PROVISIONED") {
-        Classroom.Courses.patch(
-          { courseState: "ARCHIVED" },
-          String(row.gcId),
-          { fields: "id,name,courseState", updateMask: "courseState" }
-        );
-        markArchiveResult(table, row, {
-          gcCourseState: "ARCHIVED",
-          archiveProcessedAt: processedAt,
-          archiveResult: "archived_by_sync",
-          archiveError: ""
-        });
-        summary.archived += 1;
-      } else {
-        markArchiveResult(table, row, {
-          gcCourseState: state,
-          archiveProcessedAt: processedAt,
-          archiveResult: `left_${state || "unknown"}`,
-          archiveError: ""
-        });
-      }
+      Classroom.Courses.patch(
+        { courseState: "ARCHIVED" },
+        gcId,
+        { fields: "id,name,courseState", updateMask: "courseState" }
+      );
+      markArchiveResult(table, row, {
+        gcCourseState: "ARCHIVED",
+        archiveProcessedAt: processedAt,
+        archiveResult: "archived_by_sync",
+        archiveError: ""
+      });
+      summary.archived += 1;
       summary.processed += 1;
     } catch (error) {
-      // Deliberately leaves archiveProcessedAt empty so the row is retried on the
-      // next run; the error stays visible in the sheet in the meantime.
+      // Deliberately leaves archiveProcessedAt empty so the row is retried on
+      // the next run; the error stays visible in the sheet in the meantime.
       markArchiveResult(table, row, {
         archiveResult: "failed",
         archiveError: error && error.message ? error.message : String(error)
@@ -233,9 +273,12 @@ function scheduledArchiveSISSyncClasses() {
 }
 
 /**
- * Dry run: report which courses the next archive run would touch, without
- * calling the Classroom API or writing anything. Use this to sanity-check
- * term dates before turning the trigger on.
+ * Dry run: report which courses the next archive run would touch, broken down
+ * by the state they are actually in right now. Makes no changes to Classroom.
+ *
+ * The state breakdown is what tells you whether a big first run is safe: how
+ * many courses teachers already archived themselves, how many invitations were
+ * never accepted, and how many the sync would actually patch.
  */
 function previewArchiveEligibleCourses() {
   // Backfill rather than only ensuring the columns exist: the real run
@@ -247,8 +290,15 @@ function previewArchiveEligibleCourses() {
 
   const table = getSISClassesTable();
   const termRows = readTermArchiveSettings();
+  const courseStates = fetchVisibleCourseStates();
+  const archiveProvisioned = getSyncSetting("archiveProvisionedCourses", "false") === "true";
   const now = new Date();
-  const summary = { eligible: 0, alreadyProcessed: 0, noArchiveDate: 0, notYetDue: 0, examples: [] };
+
+  const summary = {
+    dueForArchive: 0, wouldArchive: 0, alreadyArchivedByTeacher: 0,
+    stateUnknown: 0, alreadyProcessed: 0, noArchiveDate: 0, notYetDue: 0,
+    byState: {}, examples: []
+  };
 
   for (const row of table) {
     if (!row || row.sisClassId === "sisClassId") continue;
@@ -259,9 +309,20 @@ function previewArchiveEligibleCourses() {
     if (!archiveDate) { summary.noArchiveDate += 1; continue; }
     if (now.getTime() < archiveDate.getTime()) { summary.notYetDue += 1; continue; }
 
-    summary.eligible += 1;
-    if (summary.examples.length < 10) {
-      summary.examples.push(`${row.sisTitle || row.sisClassId} (due ${archiveDate.toDateString()})`);
+    summary.dueForArchive += 1;
+    const state = courseStates[String(row.gcId)] || "UNKNOWN";
+    summary.byState[state] = (summary.byState[state] || 0) + 1;
+
+    if (state === "ARCHIVED") {
+      summary.alreadyArchivedByTeacher += 1;
+    } else if (state === "UNKNOWN") {
+      // Not in the listing; the real run will look these up one at a time.
+      summary.stateUnknown += 1;
+    } else if (state === "ACTIVE" || (state === "PROVISIONED" && archiveProvisioned)) {
+      summary.wouldArchive += 1;
+      if (summary.examples.length < 10) {
+        summary.examples.push(`${row.sisTitle || row.sisClassId} (${state}, due ${archiveDate.toDateString()})`);
+      }
     }
   }
 
