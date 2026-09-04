@@ -171,24 +171,29 @@ function scheduledArchiveSISSyncClasses() {
   const archiveProvisioned = getSyncSetting("archiveProvisionedCourses", "false") === "true";
   const now = new Date();
 
-  // One paginated listing instead of a Courses.get per eligible course. With
-  // Classroom admin rights this covers everything, so the per-course lookup
-  // below is only a safety net.
-  const courseStates = fetchVisibleCourseStates();
-
   const summary = {
     eligible: 0, attempted: 0, processed: 0, archived: 0, alreadyArchived: 0,
     failed: 0, deferred: 0, skippedWithoutApiCall: 0, lookups: 0, batchSize
   };
 
+  // First pass: work out which courses are due, so the listing can be told
+  // what to look for and stop early rather than walking the whole domain.
+  const dueRows = [];
   for (const row of table) {
     if (!row || row.sisClassId === "sisClassId") continue;
     if (row.syncStatus !== "created" || !row.gcId || row.archiveProcessedAt) continue;
 
     const archiveDate = resolveArchiveDateForClassRow(row, termRows);
     if (!archiveDate || now.getTime() < archiveDate.getTime()) continue;
-    summary.eligible += 1;
+    dueRows.push(row);
+  }
+  summary.eligible = dueRows.length;
 
+  const listing = fetchVisibleCourseStates(dueRows.map(row => String(row.gcId)));
+  const courseStates = listing.states;
+  summary.listing = listing.stats;
+
+  for (const row of dueRows) {
     const gcId = String(row.gcId);
     let state = courseStates[gcId];
 
@@ -290,7 +295,6 @@ function previewArchiveEligibleCourses() {
 
   const table = getSISClassesTable();
   const termRows = readTermArchiveSettings();
-  const courseStates = fetchVisibleCourseStates();
   const archiveProvisioned = getSyncSetting("archiveProvisionedCourses", "false") === "true";
   const now = new Date();
 
@@ -300,6 +304,7 @@ function previewArchiveEligibleCourses() {
     byState: {}, examples: []
   };
 
+  const dueRows = [];
   for (const row of table) {
     if (!row || row.sisClassId === "sisClassId") continue;
     if (row.syncStatus !== "created" || !row.gcId) continue;
@@ -308,7 +313,16 @@ function previewArchiveEligibleCourses() {
     const archiveDate = resolveArchiveDateForClassRow(row, termRows);
     if (!archiveDate) { summary.noArchiveDate += 1; continue; }
     if (now.getTime() < archiveDate.getTime()) { summary.notYetDue += 1; continue; }
+    dueRows.push({ row, archiveDate });
+  }
 
+  const listing = fetchVisibleCourseStates(dueRows.map(entry => String(entry.row.gcId)));
+  const courseStates = listing.states;
+  summary.listing = listing.stats;
+
+  for (const entry of dueRows) {
+    const row = entry.row;
+    const archiveDate = entry.archiveDate;
     summary.dueForArchive += 1;
     const state = courseStates[String(row.gcId)] || "UNKNOWN";
     summary.byState[state] = (summary.byState[state] || 0) + 1;

@@ -23,35 +23,96 @@ function ensureSISCourseStateColumns() {
 }
 
 /**
- * Build an id -> courseState map from the course listing.
+ * Build an id -> courseState map for a known set of course ids.
  *
- * This is the cheap path: a handful of paginated calls instead of one API call
- * per course. It only returns courses this account is permitted to view, so the
- * caller must be prepared for misses.
+ * courses.list has no documented ordering and no orderBy parameter, so we
+ * cannot assume the newest courses come first. But we do not have to: anything
+ * this misses falls back to a targeted Courses.get, so stopping early is safe
+ * and costs at most a few extra lookups. That lets us exploit recency ordering
+ * if it happens to hold without depending on it.
+ *
+ * Two stopping rules, both active only when we were told what to look for:
+ *   - stop everything once every requested id has been found;
+ *   - abandon a state sweep after courseStateIdlePages consecutive pages that
+ *     contained none of them.
+ *
+ * Called with no ids it enumerates the whole domain, which on a long-lived
+ * Classroom domain means every course ever created -- so don't.
+ *
+ * @param {Array<string>} neededIds - course ids we actually care about.
+ * @returns {{states: Object, stats: Object}}
  */
-function fetchVisibleCourseStates() {
-  const states = {};
-  let listed = 0;
+function fetchVisibleCourseStates(neededIds) {
+  const needed = {};
+  let remaining = 0;
+  (neededIds || []).forEach(id => {
+    const key = String(id).trim();
+    if (key && !needed[key]) { needed[key] = true; remaining += 1; }
+  });
+  const bounded = remaining > 0;
+  const requested = remaining;
 
-  SIS_COURSE_STATES.forEach(state => {
+  const configuredIdlePages = Number(getSyncSetting("courseStateIdlePages", "3"));
+  const idlePageLimit = Number.isFinite(configuredIdlePages) && configuredIdlePages > 0
+    ? Math.floor(configuredIdlePages) : 3;
+
+  const states = {};
+  const stats = {
+    requested, pages: 0, scanned: 0, matched: 0,
+    stoppedEarly: false, byState: {}
+  };
+
+  for (const state of SIS_COURSE_STATES) {
+    if (bounded && remaining === 0) { stats.stoppedEarly = true; break; }
+
     const courseArgs = { courseStates: [state] };
     let response = Classroom.Courses.list(courseArgs);
+    let statePages = 0;
+    let stateMatched = 0;
+    let idlePages = 0;
+
     while (true) {
+      statePages += 1;
+      stats.pages += 1;
       const courses = (response && response.courses) || [];
+      let pageMatched = 0;
+
       courses.forEach(course => {
-        if (course && course.id) {
-          states[String(course.id)] = String(course.courseState || state).toUpperCase();
-          listed += 1;
+        if (!course || !course.id) return;
+        const id = String(course.id);
+        stats.scanned += 1;
+        const courseState = String(course.courseState || state).toUpperCase();
+        // Only remember what we were asked about, so a huge domain does not
+        // build a huge map for nothing.
+        if (!bounded || needed[id]) { states[id] = courseState; }
+        if (needed[id]) {
+          delete needed[id];
+          remaining -= 1;
+          pageMatched += 1;
         }
       });
+
+      stateMatched += pageMatched;
+      stats.matched += pageMatched;
+
+      if (bounded && remaining === 0) { stats.stoppedEarly = true; break; }
+      if (bounded) {
+        idlePages = pageMatched ? 0 : idlePages + 1;
+        if (idlePages >= idlePageLimit) { stats.stoppedEarly = true; break; }
+      }
       if (!response || !response.nextPageToken) break;
+
       courseArgs.pageToken = response.nextPageToken;
       response = Classroom.Courses.list(courseArgs);
     }
-  });
 
-  logOperation("SISCourseState", "fetchVisibleCourseStates", `listed=${listed}`);
-  return states;
+    stats.byState[state] = { pages: statePages, matched: stateMatched };
+  }
+
+  stats.notFoundInListing = remaining;
+  logOperation("SISCourseState", "fetchVisibleCourseStates",
+    `requested=${requested} pages=${stats.pages} scanned=${stats.scanned} matched=${stats.matched} stoppedEarly=${stats.stoppedEarly}`);
+  return { states, stats };
 }
 
 function isNotFoundError(error) {
@@ -102,8 +163,6 @@ function refreshSISCourseStates() {
   const batchSize = Number.isFinite(configuredBatchSize) && configuredBatchSize > 0
     ? Math.floor(configuredBatchSize) : 300;
 
-  const listedStates = fetchVisibleCourseStates();
-
   // Working copies of the three columns we write, seeded with what is already
   // there so untouched rows keep their values.
   const dataRows = values.slice(1);
@@ -136,6 +195,12 @@ function refreshSISCourseStates() {
 
   pending.sort((a, b) =>
     String(dataRows[a][col.checkedAt] || "").localeCompare(String(dataRows[b][col.checkedAt] || "")));
+
+  // Tell the listing exactly which courses we need so it can stop early
+  // instead of enumerating every course the domain has ever had.
+  const listing = fetchVisibleCourseStates(pending.map(i => String(dataRows[i][col.gcId]).trim()));
+  const listedStates = listing.states;
+  summary.listing = listing.stats;
 
   const now = new Date().toISOString();
 

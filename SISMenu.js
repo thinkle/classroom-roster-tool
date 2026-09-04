@@ -310,6 +310,23 @@ function menuApplySISConditionalFormatting() {
   return res;
 }
 
+// The listing is a best-effort bulk prefetch whose efficiency depends on an
+// undocumented result ordering, so report what it actually did.
+function describeCourseStateListing(listing) {
+  if (!listing) { return []; }
+  const lines = [
+    "",
+    "Course listing:",
+    `  Wanted ${listing.requested} course(s); found ${listing.matched} in ${listing.pages} page(s)`,
+    `  Courses scanned to find them: ${listing.scanned}`,
+    `  Stopped early: ${listing.stoppedEarly ? "yes" : "no (walked every page)"}`
+  ];
+  if (listing.notFoundInListing) {
+    lines.push(`  Fell back to direct lookup for: ${listing.notFoundInListing}`);
+  }
+  return lines;
+}
+
 function menuRefreshSISCourseStates() {
   const res = refreshSISCourseStates();
   const ui = SpreadsheetApp.getUi();
@@ -338,6 +355,7 @@ function menuRefreshSISCourseStates() {
   if (res.notCreated) { lines.push("", `Rows with no course yet: ${res.notCreated}`); }
   if (res.deferred) { lines.push(`Deferred to next run: ${res.deferred}`); }
   if (res.errors) { lines.push(`Lookup errors (see gcStateError): ${res.errors}`); }
+  lines.push(...describeCourseStateListing(res.listing));
   ui.alert("Google Classroom Course States", lines.join("\n"), ui.ButtonSet.OK);
   return res;
 }
@@ -374,6 +392,7 @@ function menuPreviewArchiveEligibleCourses() {
   if (res.examples.length) {
     lines.push("", "Examples of what would be archived:", ...res.examples.map(e => `  ${e}`));
   }
+  lines.push(...describeCourseStateListing(res.listing));
   ui.alert("Courses To Archive (dry run)", lines.join("\n"), ui.ButtonSet.OK);
   return res;
 }
@@ -408,6 +427,7 @@ function menuArchiveEligibleCoursesNow() {
       `Left in other states: ${res.processed - res.archived - res.alreadyArchived}`,
       `Settled without an API call: ${res.skippedWithoutApiCall}`,
       `Per-course state lookups needed: ${res.lookups}`,
+      ...describeCourseStateListing(res.listing),
       `Failed: ${res.failed}`,
       `Deferred to next run (batch size ${res.batchSize}): ${res.deferred}`,
       "",
