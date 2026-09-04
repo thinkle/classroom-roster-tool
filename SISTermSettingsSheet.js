@@ -1,4 +1,4 @@
-/* global SpreadsheetApp, JsonSheet, SHL, getSISTermsForSchool, getSyncSetting, extractSchoolId, backfillArchiveCourseDates, computeDefaultArchiveDate */
+/* global SpreadsheetApp, JsonSheet, SHL, getSISTermsForSchool, getSyncSetting, extractSchoolId, buildSISTermSettingsFormatRules, backfillArchiveCourseDates, computeDefaultArchiveDate */
 
 // SIS Term Settings sheet and helpers
 
@@ -22,10 +22,11 @@ function SISTermSettingsSheet() {
       "archiveCoursesAfter"
     ],
     format: function (sheet) {
-      sheet.autoResizeColumns(1, 14);
+      const lastColumn = Math.max(1, sheet.getLastColumn());
+      sheet.autoResizeColumns(1, lastColumn);
       sheet.setFrozenRows(1);
       sheet.setFrozenColumns(1);
-      const headerRange = sheet.getRange(1, 1, 1, 14);
+      const headerRange = sheet.getRange(1, 1, 1, lastColumn);
       headerRange.setBackground("#607d8b");
       headerRange.setFontColor("white");
       headerRange.setFontWeight("bold");
@@ -37,6 +38,8 @@ function SISTermSettingsSheet() {
         const rule = SpreadsheetApp.newDataValidation().requireCheckbox().build();
         enabledRange.setDataValidation(rule);
       }
+
+      sheet.setConditionalFormatRules(buildSISTermSettingsFormatRules(sheet));
     }
   });
 }

@@ -1,4 +1,4 @@
-/* global SpreadsheetApp, JsonSheet, SHL, extractSchoolId */
+/* global SpreadsheetApp, JsonSheet, SHL, extractSchoolId, buildSISClassesFormatRules */
 
 // SIS Classes tracking sheet and helpers
 
@@ -36,21 +36,17 @@ function SISClassesSheet() {
         "archiveError",
       ],
       format: function (sheet) {
-        sheet.autoResizeColumns(1, 25);
+        const lastColumn = Math.max(1, sheet.getLastColumn());
+        sheet.autoResizeColumns(1, lastColumn);
         sheet.setFrozenRows(1);
         sheet.setFrozenColumns(1);
 
-        const headerRange = sheet.getRange(1, 1, 1, 25);
+        const headerRange = sheet.getRange(1, 1, 1, lastColumn);
         headerRange.setBackground("#34a853");
         headerRange.setFontColor("white");
         headerRange.setFontWeight("bold");
 
-        const dataRange = sheet.getRange(2, 18, sheet.getMaxRows() - 1, 1); // syncStatus column
-        const createdRule = SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("created").setBackground("#d9ead3").setRanges([dataRange]).build();
-        const failedRule = SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("failed").setBackground("#f4cccc").setRanges([dataRange]).build();
-        const pendingRule = SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("pending").setBackground("#fff2cc").setRanges([dataRange]).build();
-        const previewRule = SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("preview").setBackground("#cfe2f3").setRanges([dataRange]).build();
-        sheet.setConditionalFormatRules([createdRule, failedRule, pendingRule, previewRule]);
+        sheet.setConditionalFormatRules(buildSISClassesFormatRules(sheet));
       }
     });
   }

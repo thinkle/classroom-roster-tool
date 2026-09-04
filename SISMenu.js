@@ -8,6 +8,7 @@ function setupTermMenus(ui) {
     .addItem("Initialize Sheets", "initializeSISSyncSystem")
     .addItem("Seed Term Settings (from SIS)", "initializeTermSettings")
     .addItem("Set Up Schools to Sync", "openSetUpSchoolsDialog")
+    .addItem("Apply Sheet Formatting", "menuApplySISConditionalFormatting")
     .addSeparator()
     .addItem("Preview - IACS", "previewSISSyncCourseData")
     .addItem("Create - IACS", "createSISSyncClasses")
@@ -297,6 +298,14 @@ function addSISSyncTeachers() {
     // Toast not available in some contexts; ignore
   }
   return { total, added, skipped, failures, batchId };
+}
+
+function menuApplySISConditionalFormatting() {
+  const res = applySISConditionalFormatting();
+  SpreadsheetApp.getActive().toast(
+    `Refreshed formatting on: ${res.sheets.join(", ")}`, "SIS Sync", 8
+  );
+  return res;
 }
 
 // ===== Archive handlers =====
