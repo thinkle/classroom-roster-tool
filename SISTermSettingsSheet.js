@@ -1,4 +1,4 @@
-/* global SpreadsheetApp, JsonSheet, SHL, getSISTermsForSchool, getSyncSetting, extractSchoolId */
+/* global SpreadsheetApp, JsonSheet, SHL, getSISTermsForSchool, getSyncSetting, extractSchoolId, backfillArchiveCourseDates, computeDefaultArchiveDate */
 
 // SIS Term Settings sheet and helpers
 
@@ -18,13 +18,14 @@ function SISTermSettingsSheet() {
       "createCoursesAfter",
       "addStudentsAfter",
       "autoAddStudents",
-      "guardiansEnabled"
+      "guardiansEnabled",
+      "archiveCoursesAfter"
     ],
     format: function (sheet) {
-      sheet.autoResizeColumns(1, 13);
+      sheet.autoResizeColumns(1, 14);
       sheet.setFrozenRows(1);
       sheet.setFrozenColumns(1);
-      const headerRange = sheet.getRange(1, 1, 1, 13);
+      const headerRange = sheet.getRange(1, 1, 1, 14);
       headerRange.setBackground("#607d8b");
       headerRange.setFontColor("white");
       headerRange.setFontWeight("bold");
@@ -127,7 +128,12 @@ function initializeTermSettings() {
             createCoursesAfter: "",
             addStudentsAfter: "",
             autoAddStudents: defaults.autoAddStudents,
-            guardiansEnabled: defaults.guardiansEnabled
+            guardiansEnabled: defaults.guardiansEnabled,
+            // Left blank on purpose: new rows go through SHL.Table.pushRow(),
+            // whose spreadsheetify() turns a Date into a JSON-quoted string.
+            // backfillArchiveCourseDates() below fills this in as a real date,
+            // and it only touches blank cells so manual overrides survive.
+            archiveCoursesAfter: ""
           });
           seeded += 1;
         } else {
@@ -140,10 +146,12 @@ function initializeTermSettings() {
     }
   });
 
-  termTable.write();
   console.log(`[initializeTermSettings] Completed. Seeded ${seeded} term rows.`);
-  console.log(`[initializeTermSettings] Total rows in table: ${termTable.rows.length}`);
-  return { success: true, seeded };
+  // SHL.Table.updateRow() writes through to the sheet immediately.
+  // The table itself is an array whose first row contains the headers.
+  console.log(`[initializeTermSettings] Total term rows in table: ${Math.max(0, termTable.length - 1)}`);
+  const archiveDates = backfillArchiveCourseDates();
+  return { success: true, seeded, archiveDates };
 }
 
 function resolveTermSettingsForClass(sisClass) {
@@ -157,7 +165,7 @@ function resolveTermSettingsForClass(sisClass) {
       const key = terms[i].sourcedId; //buildTermKey(schoolYear, schoolId, codes[i] || "");
       const row = table.getRow(key);
       if (!row) { continue; }
-      const enabled = row.enabled;
+      const enabled = (row.enabled === true || row.enabled === 1 || String(row.enabled).toLowerCase() === "true");
       if (enabled) {
 
         let settings = {
@@ -178,7 +186,7 @@ function resolveTermSettingsForClass(sisClass) {
     }
     if (foundDisabled) {
       const settings = {
-        //  defaultCourseState: getSyncSetting("defaultCourseState", "PROVISIONED"),
+        defaultCourseState: getSyncSetting("defaultCourseState", "PROVISIONED"),
         createCoursesAfter: "",
         addStudentsAfter: "",
         autoAddStudents: getSyncSetting("autoAddStudents", "false") === "true",
@@ -188,8 +196,10 @@ function resolveTermSettingsForClass(sisClass) {
       logOperation('SISTermSettingsSheet', 'resolveTermSettingsForClass', `Term ${terms[0].sourcedId} is disabled: ${JSON.stringify(settings, null, 2)}`);
       return settings;
     }
+
+    console.warn(`[Term Settings] No configured term found for class ${sisClass.sourcedId || sisClass.title || "unknown"}; disabling sync for safety`);
   } catch (e) {
-    console.warn(`[Term Settings] Resolve failed, using globals: ${e && e.message}`);
+    console.warn(`[Term Settings] Resolve failed; disabling sync for safety: ${e && e.message}`);
   }
   return {
     defaultCourseState: getSyncSetting("defaultCourseState", "PROVISIONED"),
@@ -197,7 +207,7 @@ function resolveTermSettingsForClass(sisClass) {
     addStudentsAfter: "",
     autoAddStudents: getSyncSetting("autoAddStudents", "false") === "true",
     guardiansEnabled: true,
-    enabled: true
+    enabled: false
   };
 }
 

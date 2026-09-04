@@ -37,7 +37,9 @@ function initializeSyncSettings() {
     { key: "enabledSchools", value: "", description: "Comma-separated list of school sourcedIds to include" },
     { key: "currentSchoolYear", value: "", description: "Display string for current school year, e.g. 2025-26" },
     { key: "defaultCourseState", value: "PROVISIONED", description: "Default Classroom courseState for new courses" },
-    { key: "autoAddStudents", value: "false", description: "Whether to auto-add students when allow date passes" }
+    { key: "autoAddStudents", value: "false", description: "Whether to auto-add students when allow date passes" },
+    { key: "archiveGraceDays", value: "21", description: "Days after a term ends before its Classrooms are archived" },
+    { key: "archiveBatchSize", value: "100", description: "Maximum courses handled by each daily archive run" }
   ];
   defaults.forEach(d => {
     if (!table.hasRow(d.key)) { table.updateRow(d); }

@@ -31,6 +31,9 @@ function SISClassesSheet() {
         "notes",
         "lastAddedStudents",
         "lastAddedTeachers",
+        "archiveProcessedAt",
+        "archiveResult",
+        "archiveError",
       ],
       format: function (sheet) {
         sheet.autoResizeColumns(1, 25);
@@ -56,6 +59,7 @@ function SISClassesSheet() {
 
 function clearSISClassCache() {
   cachedSISClassesSheet = null;
+  cachedSISClassesTable = null;
 }
 
 let cachedSISClassesTable = null;
@@ -106,8 +110,11 @@ function recordSISClass(sisClass, status = "pending", result = null) {
     gcId: result && (result.classroom && result.classroom.id ? result.classroom.id : (result.gcId || "")),
     lastSyncAttempt: new Date().toISOString(),
     syncStatus: status,
-    syncError: (result && result.error) ? result.error : "",
-    notes: ""
+    syncError: (result && (result.syncError || result.error)) ? (result.syncError || result.error) : "",
+    notes: (existing && existing.notes) || "",
+    archiveProcessedAt: (existing && existing.archiveProcessedAt) || "",
+    archiveResult: (existing && existing.archiveResult) || "",
+    archiveError: (existing && existing.archiveError) || ""
   };
   classes.updateRow(row);
 }

@@ -14,6 +14,11 @@ function setupTermMenus(ui) {
     .addItem("Add Students - IACS", "addSISSyncStudents")
     .addItem("Add Teachers - IACS", "addSISSyncTeachers")
     .addSeparator()
+    .addItem("Backfill Archive Dates", "menuBackfillArchiveDates")
+    .addItem("Preview Courses To Archive", "menuPreviewArchiveEligibleCourses")
+    .addItem("Archive Eligible Courses Now", "menuArchiveEligibleCoursesNow")
+    .addItem("Install Daily Archive Trigger", "menuInstallSISArchiveTrigger")
+    .addSeparator()
     .addItem("Status Report", "getSyncStatusReport")
     .addToUi();
 }
@@ -292,6 +297,79 @@ function addSISSyncTeachers() {
     // Toast not available in some contexts; ignore
   }
   return { total, added, skipped, failures, batchId };
+}
+
+// ===== Archive handlers =====
+
+function menuBackfillArchiveDates() {
+  const res = backfillArchiveCourseDates();
+  let message = `Filled ${res.updated} blank archive date(s) on SIS Term Settings`;
+  if (res.noTermEndDate) {
+    message += `; ${res.noTermEndDate} term row(s) have no usable termEndDate`;
+  }
+  SpreadsheetApp.getActive().toast(message, "SIS Archive", 8);
+  return res;
+}
+
+function menuPreviewArchiveEligibleCourses() {
+  const res = previewArchiveEligibleCourses();
+  const lines = [
+    `Would archive now: ${res.eligible}`,
+    `Not yet due: ${res.notYetDue}`,
+    `No archive date resolved: ${res.noArchiveDate}`,
+    `Already processed: ${res.alreadyProcessed}`
+  ];
+  if (res.examples.length) {
+    lines.push("", "Examples:", ...res.examples.map(e => `  ${e}`));
+  }
+  SpreadsheetApp.getUi().alert("Courses To Archive (dry run)", lines.join("\n"), SpreadsheetApp.getUi().ButtonSet.OK);
+  return res;
+}
+
+function menuArchiveEligibleCoursesNow() {
+  const ui = SpreadsheetApp.getUi();
+  const preview = previewArchiveEligibleCourses();
+  if (!preview.eligible) {
+    ui.alert("Nothing to archive right now. Use \u201cPreview Courses To Archive\u201d for details.");
+    return preview;
+  }
+  const confirmed = ui.alert(
+    "Archive courses in Google Classroom?",
+    `This will archive ${preview.eligible} Google Classroom course(s). ` +
+    "Archived courses become read-only for teachers and students. Continue?",
+    ui.ButtonSet.YES_NO
+  );
+  if (confirmed !== ui.Button.YES) {
+    SpreadsheetApp.getActive().toast("Archiving cancelled", "SIS Archive", 5);
+    return { cancelled: true, preview };
+  }
+
+  const res = scheduledArchiveSISSyncClasses();
+  ui.alert(
+    "Archive Run Complete",
+    [
+      `Eligible: ${res.eligible}`,
+      `Archived: ${res.archived}`,
+      `Already archived: ${res.alreadyArchived}`,
+      `Left in other states: ${res.processed - res.archived - res.alreadyArchived}`,
+      `Failed: ${res.failed}`,
+      `Deferred to next run (batch size ${res.batchSize}): ${res.deferred}`,
+      "",
+      "Per-course detail is in the archiveResult / archiveError columns of SIS Classes."
+    ].join("\n"),
+    ui.ButtonSet.OK
+  );
+  return res;
+}
+
+function menuInstallSISArchiveTrigger() {
+  const res = installSISArchiveTrigger();
+  SpreadsheetApp.getUi().alert(
+    res.alreadyInstalled
+      ? "A daily archive trigger is already installed. Nothing changed."
+      : "Installed a daily trigger that archives eligible courses around 3am."
+  );
+  return res;
 }
 
 // ===== Schools selection dialog =====
