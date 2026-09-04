@@ -3,13 +3,15 @@
 // Shared conditional-formatting vocabulary for the SIS sync sheets, so the
 // same state means the same color everywhere.
 //
-//   good      green  - live and accepted: ACTIVE course, created row
-//   neutral   grey   - done and closed out: ARCHIVED course, archived row
-//   attention yellow - waiting on someone: PROVISIONED (the teacher has not
-//                      accepted the invitation yet), pending sync
-//   error     red    - failed sync, DECLINED/SUSPENDED/deleted course, or a
-//                      recorded error message
-//   dryRun    purple - preview/test rows that never touched Classroom
+// Applied to whole ROWS, so one color per row, most-urgent first:
+//
+//   error     red    - broken: a recorded error, a failed sync, or a course
+//                      that is declined, suspended or deleted
+//   dryRun    purple - preview rows that never touched Classroom
+//   attention yellow - waiting on a person: PROVISIONED (the teacher has not
+//                      accepted yet) or a pending sync
+//   neutral   grey   - closed out: ARCHIVED course, finished term
+//   good      green  - live and accepted: ACTIVE course, current term
 //
 // PROVISIONED is deliberately yellow rather than green. Nothing in the sync
 // promotes a course out of PROVISIONED -- only a teacher accepting it does --
@@ -23,121 +25,119 @@ const SIS_STATUS_COLORS = {
 };
 
 /**
- * Build a header-name -> data-range lookup for a sheet.
+ * Row-level formatting helpers.
  *
- * Columns are resolved by header text rather than by a hardcoded index so that
- * adding a column (as the archive migration does) cannot silently shift the
- * formatting onto the wrong column.
+ * Rules apply to the whole data range and test a single $-anchored column, so
+ * the entire row takes the color -- much easier to scan than a tinted cell in
+ * the middle of 27 columns. The tradeoff is that a row gets exactly ONE color:
+ * rules are evaluated in order and the first match wins, so they must be
+ * ordered most-urgent first.
  */
-function sisRangeLookup(sheet) {
-  const lastColumn = Math.max(1, sheet.getLastColumn());
-  const headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(String);
-  const maxRows = sheet.getMaxRows();
-  return function (headerName) {
-    const index = headers.indexOf(headerName);
-    if (index === -1 || maxRows < 2) { return null; }
-    return sheet.getRange(2, index + 1, maxRows - 1, 1);
-  };
-}
-
-function sisRuleTextEquals(range, text, color) {
-  return SpreadsheetApp.newConditionalFormatRule()
-    .whenTextEqualTo(text).setBackground(color).setRanges([range]).build();
-}
-
-function sisRuleTextStartsWith(range, text, color) {
-  return SpreadsheetApp.newConditionalFormatRule()
-    .whenTextStartsWith(text).setBackground(color).setRanges([range]).build();
-}
-
-function sisRuleNotEmpty(range, color) {
-  return SpreadsheetApp.newConditionalFormatRule()
-    .whenCellNotEmpty().setBackground(color).setRanges([range]).build();
-}
-
-function sisRuleDatePassed(range, color) {
-  return SpreadsheetApp.newConditionalFormatRule()
-    .whenDateBefore(SpreadsheetApp.RelativeDate.TODAY)
-    .setBackground(color).setRanges([range]).build();
-}
-
-function sisRuleIsChecked(range, color) {
-  const column = range.getA1Notation().replace(/[0-9]/g, "").split(":")[0];
-  return SpreadsheetApp.newConditionalFormatRule()
-    .whenFormulaSatisfied(`=$${column}2=TRUE`)
-    .setBackground(color).setRanges([range]).build();
+function sisColumnLetter(index) {
+  let n = index;
+  let letters = "";
+  while (n > 0) {
+    const remainder = (n - 1) % 26;
+    letters = String.fromCharCode(65 + remainder) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters;
 }
 
 /**
- * Rules are evaluated in order and the first match wins, so the specific
- * value rules come before the catch-all "there is an error message here" ones.
+ * Returns { range, ref } for a sheet: `range` is the whole data range, and
+ * `ref(header)` gives the $-anchored first-data-row reference for a column
+ * (e.g. "$R2"), or null when that column does not exist yet.
+ */
+function sisRowFormatContext(sheet) {
+  const lastColumn = Math.max(1, sheet.getLastColumn());
+  const headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(String);
+  const maxRows = sheet.getMaxRows();
+  const range = maxRows > 1 ? sheet.getRange(2, 1, maxRows - 1, lastColumn) : null;
+  return {
+    range,
+    ref: function (header) {
+      const index = headers.indexOf(header);
+      return index === -1 ? null : `$${sisColumnLetter(index + 1)}2`;
+    }
+  };
+}
+
+function sisRowRule(range, formula, color) {
+  return SpreadsheetApp.newConditionalFormatRule()
+    .whenFormulaSatisfied(formula)
+    .setBackground(color)
+    .setRanges([range])
+    .build();
+}
+
+/**
+ * Ordered most-urgent first, because the first matching rule colors the row:
+ * something broken, then something waiting on a person, then closed out, then
+ * healthy.
  */
 function buildSISClassesFormatRules(sheet) {
   const C = SIS_STATUS_COLORS;
-  const rangeFor = sisRangeLookup(sheet);
+  const ctx = sisRowFormatContext(sheet);
+  if (!ctx.range) { return []; }
+
+  const state = ctx.ref("gcCourseState");
+  const status = ctx.ref("syncStatus");
   const rules = [];
 
-  const courseState = rangeFor("gcCourseState");
-  if (courseState) {
-    rules.push(sisRuleTextEquals(courseState, "ACTIVE", C.good));
-    rules.push(sisRuleTextEquals(courseState, "ARCHIVED", C.neutral));
-    rules.push(sisRuleTextEquals(courseState, "PROVISIONED", C.attention));
-    rules.push(sisRuleTextEquals(courseState, "UNKNOWN", C.attention));
-    rules.push(sisRuleTextEquals(courseState, "DECLINED", C.error));
-    rules.push(sisRuleTextEquals(courseState, "SUSPENDED", C.error));
-    // Ours, not Google's: the course was deleted in Classroom.
-    rules.push(sisRuleTextEquals(courseState, "NOT_FOUND", C.error));
+  // 1. Any recorded error outranks everything else.
+  const errorRefs = ["syncError", "archiveError", "gcStateError"]
+    .map(header => ctx.ref(header)).filter(Boolean);
+  if (errorRefs.length) {
+    rules.push(sisRowRule(ctx.range,
+      `=OR(${errorRefs.map(ref => `${ref}<>""`).join(",")})`, C.error));
   }
 
-  const syncStatus = rangeFor("syncStatus");
-  if (syncStatus) {
-    rules.push(sisRuleTextEquals(syncStatus, "created", C.good));
-    rules.push(sisRuleTextEquals(syncStatus, "preview", C.dryRun));
-    rules.push(sisRuleTextEquals(syncStatus, "pending", C.attention));
-    rules.push(sisRuleTextEquals(syncStatus, "failed", C.error));
+  // 2. A sync that failed outright.
+  if (status) { rules.push(sisRowRule(ctx.range, `=${status}="failed"`, C.error)); }
+
+  // 3. Courses we cannot use: rejected, suspended, or deleted in Classroom.
+  if (state) {
+    rules.push(sisRowRule(ctx.range,
+      `=OR(${state}="DECLINED",${state}="SUSPENDED",${state}="NOT_FOUND")`, C.error));
   }
 
-  const archiveResult = rangeFor("archiveResult");
-  if (archiveResult) {
-    rules.push(sisRuleTextEquals(archiveResult, "archived_by_sync", C.neutral));
-    rules.push(sisRuleTextEquals(archiveResult, "already_archived", C.neutral));
-    rules.push(sisRuleTextEquals(archiveResult, "failed", C.error));
-    // left_active / left_declined / left_unknown: we deliberately did not touch it.
-    rules.push(sisRuleTextStartsWith(archiveResult, "left_", C.attention));
-  }
+  // 4. Preview rows never touched Classroom.
+  if (status) { rules.push(sisRowRule(ctx.range, `=${status}="preview"`, C.dryRun)); }
 
-  ["syncError", "archiveError", "gcStateError"].forEach(header => {
-    const range = rangeFor(header);
-    if (range) { rules.push(sisRuleNotEmpty(range, C.error)); }
-  });
+  // 5. Waiting on us.
+  if (status) { rules.push(sisRowRule(ctx.range, `=${status}="pending"`, C.attention)); }
+
+  // 6. Waiting on a teacher to accept -- nothing in the sync resolves this.
+  if (state) { rules.push(sisRowRule(ctx.range, `=${state}="PROVISIONED"`, C.attention)); }
+
+  // 7. Closed out.
+  if (state) { rules.push(sisRowRule(ctx.range, `=${state}="ARCHIVED"`, C.neutral)); }
+
+  // 8. Live and accepted.
+  if (state) { rules.push(sisRowRule(ctx.range, `=${state}="ACTIVE"`, C.good)); }
 
   return rules;
 }
 
 function buildSISTermSettingsFormatRules(sheet) {
   const C = SIS_STATUS_COLORS;
-  const rangeFor = sisRangeLookup(sheet);
+  const ctx = sisRowFormatContext(sheet);
+  if (!ctx.range) { return []; }
+
   const rules = [];
+  const archiveAfter = ctx.ref("archiveCoursesAfter");
+  const enabled = ctx.ref("enabled");
 
-  const enabled = rangeFor("enabled");
-  if (enabled) { rules.push(sisRuleIsChecked(enabled, C.good)); }
-
-  const courseState = rangeFor("defaultCourseState");
-  if (courseState) {
-    rules.push(sisRuleTextEquals(courseState, "ACTIVE", C.good));
-    rules.push(sisRuleTextEquals(courseState, "PROVISIONED", C.good));
-    rules.push(sisRuleTextEquals(courseState, "ARCHIVED", C.neutral));
+  // A blank date cell is zero, which is "before today" -- so test for content
+  // first or every unseeded row goes grey.
+  if (archiveAfter) {
+    rules.push(sisRowRule(ctx.range,
+      `=AND(${archiveAfter}<>"",${archiveAfter}<TODAY())`, C.neutral));
   }
-
-  // A date that has passed means that gate is already open, so green reads as
-  // "this is happening now" and grey as "this term is closed out".
-  ["createCoursesAfter", "addStudentsAfter"].forEach(header => {
-    const range = rangeFor(header);
-    if (range) { rules.push(sisRuleDatePassed(range, C.good)); }
-  });
-
-  const archiveAfter = rangeFor("archiveCoursesAfter");
-  if (archiveAfter) { rules.push(sisRuleDatePassed(archiveAfter, C.neutral)); }
+  if (enabled) {
+    rules.push(sisRowRule(ctx.range, `=${enabled}=TRUE`, C.good));
+  }
 
   return rules;
 }
