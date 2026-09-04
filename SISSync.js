@@ -102,7 +102,7 @@ function createAndLogCourseIfNotAlreadyCreated(sisClassId, params = {}, converte
     const classroom = createGoogleClassroom(courseParams);
 
     console.log(`✓ Created classroom: ${courseParams.name} (${sisClassId}) -> GC ID: ${classroom.id}`);
-    
+
     recordSISClass(classroomData.sisClass, "created", {
       gcId: classroom.id,
       gcName: courseParams.name || "",

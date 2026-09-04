@@ -194,14 +194,14 @@ function getSISClassesWithFilter(filter = {}) {
       for (const schoolId of filter.schools) {
         const schoolClasses = getSISClassesForSchool(
           schoolId,
-          filter.limit || 100
+          100
         );
         allClasses = allClasses.concat(schoolClasses.classes || []);
       }
       logOperation("AspenClassroomConnector", "getSISClassesWithFilter", `schools fetched=${(filter.schools || []).length}, count=${allClasses.length}`);
     } else {
       // Default to Innovation Academy schools
-      const innovationClasses = getAllInnovationClasses(filter.limit || 100);
+      const innovationClasses = getAllInnovationClasses(100);
       allClasses = [
         ...innovationClasses.highSchool.classes,
         ...innovationClasses.middleSchool.classes,
@@ -271,6 +271,14 @@ function getSISClassesWithFilter(filter = {}) {
     ) {
       filteredClasses = filteredClasses.filter(filter.customFilter);
       logOperation("AspenClassroomConnector", "getSISClassesWithFilter", `custom prop -> ${filteredClasses.length}`);
+    }
+
+    // `limit` is a result limit, not the pagination size used to retrieve all
+    // matching SIS classes. This keeps diagnostic/test calls genuinely small.
+    if (filter.limit) {
+      const resultLimit = Math.max(0, Number(filter.limit) || 0);
+      filteredClasses = filteredClasses.slice(0, resultLimit);
+      logOperation("AspenClassroomConnector", "getSISClassesWithFilter", `limit -> ${filteredClasses.length}`);
     }
 
     logOperation("AspenClassroomConnector", "getSISClassesWithFilter", `done count=${filteredClasses.length}`);
@@ -366,6 +374,7 @@ function gatherClassroomDataFromSIS(classId) {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
         },
+        muteHttpExceptions: true,
       });
 
       if (teachersResponse.getResponseCode() === 200) {
@@ -384,10 +393,14 @@ function gatherClassroomDataFromSIS(classId) {
         } else if (teachers.length > 0) {
           teacherData = teachers[0];
         }
+      } else {
+        console.warn(
+          `[Teacher Lookup] Aspen returned ${teachersResponse.getResponseCode()} for class ${classId}: ${teachersResponse.getContentText()}`
+        );
       }
       logOperation("AspenClassroomConnector", "gatherClassroomData", `teacher ok id=${classId}`);
     } catch (error) {
-      // Teacher fetch failed - continue without teacher data
+      console.warn(`[Teacher Lookup] Failed for class ${classId}: ${error && error.message ? error.message : error}`);
     }
 
     // Map SIS data to Google Classroom format

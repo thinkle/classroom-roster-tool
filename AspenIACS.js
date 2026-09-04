@@ -117,7 +117,7 @@ function testIACSStandardConverter() {
 
   try {
     // Get sample classes for testing
-    const allClasses = getAllInnovationClasses(5);
+    const allClasses = getAllInnovationClasses(100);
     const testClasses = [
       ...allClasses.highSchool.classes.slice(0, 2),
       ...allClasses.middleSchool.classes.slice(0, 1),

@@ -391,11 +391,12 @@ function getTeachersForClass(classId) {
         Accept: "application/json",
         Authorization: `Bearer ${token}`,
       },
+      muteHttpExceptions: true,
     });
 
     if (response.getResponseCode() !== 200) {
       throw new Error(
-        `Failed to get class teachers: ${response.getResponseCode()}`
+        `Failed to get class teachers for ${classId}: ${response.getResponseCode()} - ${response.getContentText()}`
       );
     }
 
@@ -651,4 +652,52 @@ function getSISTermsForSchool(schoolId) {
   }
 
   return normalized;
+}
+
+/**
+ * Get all active students from SIS
+ * @returns {Array} Array of student objects with email and name
+ */
+function getAllSISStudents() {
+  const token = authenticateWithSIS();
+  const baseUrl = getSISUrl();
+
+  const limit = 100;
+  let offset = 0;
+  let allStudents = [];
+
+  while (true) {
+    const studentsUrl =
+      `${baseUrl}students` +
+      `?filter=${encodeURIComponent("status=active")}` +
+      `&limit=${limit}&offset=${offset}`;
+
+    console.log("Requesting from:", studentsUrl);
+
+    const response = UrlFetchApp.fetch(studentsUrl, {
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      muteHttpExceptions: true,
+    });
+
+    if (response.getResponseCode() !== 200) {
+      throw new Error(response.getContentText());
+    }
+
+    const data = JSON.parse(response.getContentText());
+    const students = data.users || [];
+
+    console.log(`Got ${students.length} students at offset ${offset}`);
+
+    allStudents.push(...students);
+
+    // 🚨 THIS is how you know you're done
+    if (students.length < limit) break;
+
+    offset += limit;
+  }
+
+  return allStudents.filter((u) => u && u.email);
 }
