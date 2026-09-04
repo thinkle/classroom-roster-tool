@@ -1,4 +1,4 @@
-/* global SpreadsheetApp, Classroom, getSyncSetting, clearSISClassCache, logOperation, ensureHeaderColumns */
+/* global SpreadsheetApp, ScriptApp, Classroom, getSyncSetting, clearSISClassCache, logOperation, logSyncOperation, ensureHeaderColumns */
 
 // Refresh the recorded Google Classroom state for every synced course.
 //
@@ -204,6 +204,21 @@ function refreshSISCourseStates() {
 
   const now = new Date().toISOString();
 
+  // Persist progress as we go. When every state came from the listing this
+  // loop is pure in-memory and flushes once at the end; when we have to fall
+  // back to per-course lookups the run becomes API-bound, and a timeout must
+  // not throw away the courses we already resolved.
+  const configuredFlushEvery = Number(getSyncSetting("courseStateFlushEvery", "25"));
+  const flushEvery = Number.isFinite(configuredFlushEvery) && configuredFlushEvery > 0
+    ? Math.floor(configuredFlushEvery) : 25;
+  let flushes = 0;
+  const flush = function () {
+    sheet.getRange(2, col.state + 1, outState.length, 1).setValues(outState.map(v => [v]));
+    sheet.getRange(2, col.checkedAt + 1, outCheckedAt.length, 1).setValues(outCheckedAt.map(v => [v]));
+    sheet.getRange(2, col.error + 1, outError.length, 1).setValues(outError.map(v => [v]));
+    flushes += 1;
+  };
+
   for (const index of pending) {
     const gcId = String(dataRows[index][col.gcId]).trim();
     let state = listedStates[gcId];
@@ -226,6 +241,7 @@ function refreshSISCourseStates() {
           outError[index] = message;
           outCheckedAt[index] = now;
           console.warn(`[Course State] Lookup failed for ${dataRows[index][col.sisClassId]} (${gcId}): ${message}`);
+          if (summary.fromLookup % flushEvery === 0) { flush(); }
           continue;
         }
       }
@@ -247,12 +263,11 @@ function refreshSISCourseStates() {
     outCheckedAt[index] = now;
     outError[index] = "";
     summary.checked += 1;
+    if (summary.fromLookup && summary.fromLookup % flushEvery === 0) { flush(); }
   }
 
-  // Three bulk writes instead of one per cell.
-  sheet.getRange(2, col.state + 1, outState.length, 1).setValues(outState.map(v => [v]));
-  sheet.getRange(2, col.checkedAt + 1, outCheckedAt.length, 1).setValues(outCheckedAt.map(v => [v]));
-  sheet.getRange(2, col.error + 1, outError.length, 1).setValues(outError.map(v => [v]));
+  flush();
+  summary.flushes = flushes;
   clearSISClassCache();
 
   const invited = summary.states.ACTIVE + summary.states.PROVISIONED + summary.states.DECLINED;
@@ -262,4 +277,44 @@ function refreshSISCourseStates() {
 
   logOperation("SISCourseState", "refreshSISCourseStates", JSON.stringify(summary));
   return summary;
+}
+
+/**
+ * Trigger entry point: refresh states with no UI, and append one row to the
+ * sync history so the acceptance rate can be tracked over time rather than
+ * only read off a dialog once.
+ */
+function scheduledRefreshSISCourseStates() {
+  logOperation("SISCourseState", "scheduledRefreshSISCourseStates", "start");
+  try {
+    const summary = refreshSISCourseStates();
+    logSyncOperation("refresh_course_states", "success", {
+      info: {
+        checked: summary.checked,
+        changed: summary.changed,
+        states: summary.states,
+        byYear: summary.byYear,
+        acceptanceRate: summary.acceptanceRate,
+        invited: summary.invited,
+        listing: summary.listing
+      }
+    });
+    return summary;
+  } catch (error) {
+    // Surface the failure in the history sheet: a nightly job nobody is
+    // watching must not fail silently.
+    const message = (error && error.message) ? error.message : String(error);
+    logSyncOperation("refresh_course_states", "failed", { error: message });
+    throw error;
+  }
+}
+
+function installSISCourseStateTrigger() {
+  const handler = "scheduledRefreshSISCourseStates";
+  const existing = ScriptApp.getProjectTriggers().filter(trigger => trigger.getHandlerFunction() === handler);
+  if (existing.length) return { success: true, alreadyInstalled: true, triggerCount: existing.length };
+  // 2am, an hour ahead of the archive trigger, so the archive run sees fresh
+  // states and can settle most rows without any API call of its own.
+  ScriptApp.newTrigger(handler).timeBased().everyDays(1).atHour(2).create();
+  return { success: true, alreadyInstalled: false, triggerCount: 1 };
 }

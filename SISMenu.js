@@ -16,6 +16,7 @@ function setupTermMenus(ui) {
     .addItem("Add Teachers - IACS", "addSISSyncTeachers")
     .addSeparator()
     .addItem("Refresh Course States", "menuRefreshSISCourseStates")
+    .addItem("Install Nightly Course State Trigger", "menuInstallSISCourseStateTrigger")
     .addSeparator()
     .addItem("Backfill Archive Dates", "menuBackfillArchiveDates")
     .addItem("Preview Courses To Archive", "menuPreviewArchiveEligibleCourses")
@@ -434,6 +435,18 @@ function menuArchiveEligibleCoursesNow() {
       "Per-course detail is in the archiveResult / archiveError columns of SIS Classes."
     ].join("\n"),
     ui.ButtonSet.OK
+  );
+  return res;
+}
+
+function menuInstallSISCourseStateTrigger() {
+  const res = installSISCourseStateTrigger();
+  SpreadsheetApp.getUi().alert(
+    res.alreadyInstalled
+      ? "A nightly course-state trigger is already installed. Nothing changed."
+      : "Installed a nightly trigger that refreshes course states around 2am, "
+        + "an hour before the archive trigger runs. Results are appended to the "
+        + "Sync History sheet each night."
   );
   return res;
 }
