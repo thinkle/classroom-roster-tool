@@ -59,14 +59,23 @@ function fetchVisibleCourseStates(neededIds) {
   const states = {};
   const stats = {
     requested, pages: 0, scanned: 0, matched: 0,
-    stoppedEarly: false, byState: {}
+    stoppedEarly: false, byState: {}, listErrors: []
   };
 
   for (const state of SIS_COURSE_STATES) {
     if (bounded && remaining === 0) { stats.stoppedEarly = true; break; }
 
     const courseArgs = { courseStates: [state] };
-    let response = Classroom.Courses.list(courseArgs);
+    let response;
+    try {
+      response = Classroom.Courses.list(courseArgs);
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      stats.listErrors.push({ state, pageToken: "", error: message });
+      stats.byState[state] = { pages: 0, matched: 0, error: message };
+      console.warn(`[Course State] courses.list failed for ${state}; falling back to direct lookups: ${message}`);
+      continue;
+    }
     let statePages = 0;
     let stateMatched = 0;
     let idlePages = 0;
@@ -103,7 +112,14 @@ function fetchVisibleCourseStates(neededIds) {
       if (!response || !response.nextPageToken) break;
 
       courseArgs.pageToken = response.nextPageToken;
-      response = Classroom.Courses.list(courseArgs);
+      try {
+        response = Classroom.Courses.list(courseArgs);
+      } catch (error) {
+        const message = error && error.message ? error.message : String(error);
+        stats.listErrors.push({ state, pageToken: courseArgs.pageToken, error: message });
+        console.warn(`[Course State] courses.list failed for ${state} page ${courseArgs.pageToken}; falling back to direct lookups: ${message}`);
+        break;
+      }
     }
 
     stats.byState[state] = { pages: statePages, matched: stateMatched };
@@ -127,15 +143,151 @@ function emptySISCourseStateTally() {
 }
 
 /**
+ * Return the SIS Classes records covered by the current selection.
+ *
+ * This deliberately reads straight from the sheet instead of SHL.Table: the
+ * sheet row number is the useful identity here, and it lets the caller write a
+ * result immediately after each Classroom call.
+ */
+function getSelectedSISCourseRows() {
+  ensureSISCourseStateColumns();
+  const sheet = SpreadsheetApp.getActiveSheet();
+  if (!sheet || sheet.getName() !== "SIS Classes") {
+    throw new Error("Select one or more rows on the SIS Classes sheet first.");
+  }
+
+  const selection = sheet.getActiveRange();
+  if (!selection) throw new Error("Select one or more SIS Classes rows first.");
+
+  const values = sheet.getDataRange().getValues();
+  if (!values.length) return { sheet, headers: [], columns: {}, rows: [] };
+  const headers = values[0].map(String);
+  const columns = {
+    sisClassId: headers.indexOf("sisClassId"),
+    sisTitle: headers.indexOf("sisTitle"),
+    gcId: headers.indexOf("gcId"),
+    state: headers.indexOf("gcCourseState"),
+    checkedAt: headers.indexOf("gcStateCheckedAt"),
+    error: headers.indexOf("gcStateError")
+  };
+  ["sisClassId", "gcId", "state", "checkedAt", "error"].forEach(key => {
+    if (columns[key] === -1) throw new Error(`SIS Classes sheet is missing the ${key} column`);
+  });
+
+  const first = Math.max(2, selection.getRow());
+  const last = Math.min(values.length, selection.getLastRow());
+  const rows = [];
+  for (let sheetRow = first; sheetRow <= last; sheetRow += 1) {
+    const valuesRow = values[sheetRow - 1];
+    if (!String(valuesRow[columns.sisClassId] || "").trim()) continue;
+    rows.push({ sheetRow, values: valuesRow });
+  }
+  if (!rows.length) throw new Error("The selection contains no SIS class rows.");
+  return { sheet, headers, columns, rows };
+}
+
+function writeSelectedSISCourseState(context, selectedRow, state, error) {
+  const timestamp = new Date().toISOString();
+  if (state !== null) {
+    context.sheet.getRange(selectedRow.sheetRow, context.columns.state + 1).setValue(state);
+  }
+  context.sheet.getRange(selectedRow.sheetRow, context.columns.checkedAt + 1).setValue(timestamp);
+  context.sheet.getRange(selectedRow.sheetRow, context.columns.error + 1).setValue(error || "");
+}
+
+/** Refresh only the selected SIS Classes rows, using direct get calls. */
+function refreshSelectedSISCourseStates() {
+  const context = getSelectedSISCourseRows();
+  const summary = { selected: context.rows.length, checked: 0, changed: 0, skipped: 0, errors: 0, details: [] };
+
+  context.rows.forEach(selectedRow => {
+    const row = selectedRow.values;
+    const sisClassId = String(row[context.columns.sisClassId] || "").trim();
+    const title = context.columns.sisTitle === -1 ? sisClassId : String(row[context.columns.sisTitle] || sisClassId);
+    const gcId = String(row[context.columns.gcId] || "").trim();
+    if (!gcId) {
+      summary.skipped += 1;
+      summary.details.push(`${title}: no Google Classroom course ID`);
+      return;
+    }
+
+    try {
+      const course = Classroom.Courses.get(gcId);
+      const state = String((course && course.courseState) || "UNKNOWN").toUpperCase();
+      if (String(row[context.columns.state] || "").toUpperCase() !== state) summary.changed += 1;
+      writeSelectedSISCourseState(context, selectedRow, state, "");
+      summary.checked += 1;
+      summary.details.push(`${title}: ${state}`);
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        writeSelectedSISCourseState(context, selectedRow, "NOT_FOUND", "");
+        summary.checked += 1;
+        summary.details.push(`${title}: NOT_FOUND`);
+      } else {
+        const message = error && error.message ? error.message : String(error);
+        writeSelectedSISCourseState(context, selectedRow, null, message);
+        summary.errors += 1;
+        summary.details.push(`${title}: ERROR - ${message}`);
+      }
+    }
+  });
+
+  clearSISClassCache();
+  logOperation("SISCourseState", "refreshSelectedSISCourseStates", JSON.stringify(summary));
+  return summary;
+}
+
+/** Change the selected Classroom courses to one allowed target state. */
+function setSelectedSISCourseState(targetState) {
+  const state = String(targetState || "").toUpperCase();
+  if (["ACTIVE", "ARCHIVED"].indexOf(state) === -1) {
+    throw new Error(`Selected-row state change does not support ${state || "a blank state"}`);
+  }
+
+  const context = getSelectedSISCourseRows();
+  const summary = { selected: context.rows.length, updated: 0, alreadySet: 0, skipped: 0, errors: 0, state, details: [] };
+  context.rows.forEach(selectedRow => {
+    const row = selectedRow.values;
+    const sisClassId = String(row[context.columns.sisClassId] || "").trim();
+    const title = context.columns.sisTitle === -1 ? sisClassId : String(row[context.columns.sisTitle] || sisClassId);
+    const gcId = String(row[context.columns.gcId] || "").trim();
+    if (!gcId) {
+      summary.skipped += 1;
+      summary.details.push(`${title}: skipped (no Google Classroom course ID)`);
+      return;
+    }
+    try {
+      const course = Classroom.Courses.patch(
+        { courseState: state },
+        gcId,
+        { fields: "id,name,courseState", updateMask: "courseState" }
+      );
+      const resultingState = String((course && course.courseState) || state).toUpperCase();
+      writeSelectedSISCourseState(context, selectedRow, resultingState, "");
+      summary.updated += 1;
+      summary.details.push(`${title}: ${resultingState}`);
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      writeSelectedSISCourseState(context, selectedRow, null, message);
+      summary.errors += 1;
+      summary.details.push(`${title}: ERROR - ${message}`);
+    }
+  });
+
+  clearSISClassCache();
+  logOperation("SISCourseState", "setSelectedSISCourseState", JSON.stringify(summary));
+  return summary;
+}
+
+/**
  * Reconcile gcCourseState for every synced course and report the breakdown.
  *
  * Results are written with one bulk setValues per column rather than through
  * the SHL row setters, which issue an individual write per cell.
  *
  * Courses the listing did not cover are looked up one at a time, oldest-check
- * first (the staleness ordering the student and teacher sync passes use), and
- * capped by courseStateBatchSize so a large backlog cannot run away with the
- * clock -- repeated runs converge.
+ * first (the staleness ordering the student and teacher sync passes use). Each
+ * result is written immediately, so an interrupted run retains its progress.
  */
 function refreshSISCourseStates() {
   logOperation("SISCourseState", "refreshSISCourseStates", "start");

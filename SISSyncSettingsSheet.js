@@ -40,6 +40,8 @@ function initializeSyncSettings() {
     { key: "autoAddStudents", value: "false", description: "Whether to auto-add students when allow date passes" },
     { key: "archiveGraceDays", value: "21", description: "Days after a term ends before its Classrooms are archived" },
     { key: "archiveProvisionedCourses", value: "false", description: "Attempt to archive courses the teacher never accepted (usually rejected by the Classroom API)" },
+    { key: "classroomsAccountEmail", value: "classrooms@innovationcharter.org", description: "Shared teacher account kept in every ACTIVE Google Classroom" },
+    { key: "classroomsAccountChunkSize", value: "40", description: "Courses inventoried or changed per classrooms@ continuation run" },
     { key: "courseStateIdlePages", value: "3", description: "Give up on a course-listing sweep after this many pages containing none of the courses we want" }
   ];
   defaults.forEach(d => {

@@ -4,6 +4,17 @@
 
 
 function setupTermMenus(ui) {
+  const selectedCourseMenu = ui.createMenu("Selected SIS Class Row(s)")
+    .addItem("Refresh Classroom State", "menuRefreshSelectedSISCourseStates")
+    .addItem("Set Classroom Course ACTIVE", "menuActivateSelectedSISCourses")
+    .addItem("Set Classroom Course ARCHIVED", "menuArchiveSelectedSISCourses");
+
+  const classroomsAccountMenu = ui.createMenu("classrooms@ Membership")
+    .addItem("Start / Resume Chunked Sync", "menuReconcileClassroomsAccount")
+    .addItem("Show Progress", "menuShowClassroomsAccountSyncProgress")
+    .addItem("Stop Sync", "menuStopClassroomsAccountSync")
+    .addItem("Install Daily 4am Trigger", "menuInstallClassroomsAccountSyncTrigger");
+
   ui.createMenu("SIS Sync")
     .addItem("Initialize Sheets", "initializeSISSyncSystem")
     .addItem("Seed Term Settings (from SIS)", "initializeTermSettings")
@@ -16,6 +27,7 @@ function setupTermMenus(ui) {
     .addItem("Add Teachers - IACS", "addSISSyncTeachers")
     .addSeparator()
     .addItem("Refresh Course States", "menuRefreshSISCourseStates")
+    .addSubMenu(selectedCourseMenu)
     .addItem("Install Nightly Course State Trigger", "menuInstallSISCourseStateTrigger")
     .addSeparator()
     .addItem("Backfill Archive Dates", "menuBackfillArchiveDates")
@@ -23,8 +35,82 @@ function setupTermMenus(ui) {
     .addItem("Archive Eligible Courses Now", "menuArchiveEligibleCoursesNow")
     .addItem("Install Daily Archive Trigger", "menuInstallSISArchiveTrigger")
     .addSeparator()
+    .addSubMenu(classroomsAccountMenu)
+    .addSeparator()
     .addItem("Status Report", "getSyncStatusReport")
     .addToUi();
+}
+
+function describeClassroomsAccountSync(summary) {
+  const counts = summary && summary.counts ? summary.counts : {};
+  const lines = [
+    `Status: ${summary ? summary.phase : "not started"}`,
+    `Account: ${summary ? summary.account : ""}`,
+    `Membership pages inventoried: ${counts.membershipPages || 0}`,
+    `Current memberships found: ${counts.joinedFound || 0}`,
+    `Inactive removals pending: ${counts.removalsPending || 0}`,
+    `Removed: ${counts.removed || 0} (${counts.removeErrors || 0} errors)`,
+    `Owner exceptions: ${counts.ownerSkips || 0}`,
+    `ACTIVE pages scanned: ${counts.activePages || 0}`,
+    `ACTIVE courses found: ${counts.activeFound || 0}`,
+    `Already present: ${counts.alreadyPresent || 0}`,
+    `Added: ${counts.added || 0} (${counts.addErrors || 0} errors)`
+  ];
+  if (summary && summary.lastError) lines.push("", `Last error: ${summary.lastError}`);
+  return lines;
+}
+
+function menuShowClassroomsAccountSyncProgress() {
+  const summary = readClassroomsSyncState();
+  SpreadsheetApp.getUi().alert(
+    "classrooms@ Sync Progress",
+    describeClassroomsAccountSync(summary).join("\n"),
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+  return summary;
+}
+
+function menuReconcileClassroomsAccount() {
+  const ui = SpreadsheetApp.getUi();
+  const current = readClassroomsSyncState();
+  const active = current && current.phase !== "complete" && current.phase !== "stopped";
+  const confirmed = ui.alert(
+    active ? "Resume classrooms@ sync?" : "Start classrooms@ sync?",
+    active
+      ? "This processes the next chunk now; automatic continuation triggers keep working afterward."
+      : "This creates a visible progress sheet, inventories memberships in chunks, removes inactive memberships, then adds classrooms@ to ACTIVE courses. Continue?",
+    ui.ButtonSet.YES_NO
+  );
+  if (confirmed !== ui.Button.YES) {
+    SpreadsheetApp.getActive().toast("Chunked sync not started", "SIS Sync", 5);
+    return { cancelled: true };
+  }
+  const summary = startClassroomsAccountSync();
+  ui.alert(
+    "classrooms@ Chunk Processed",
+    describeClassroomsAccountSync(summary).concat("", `Watch the ${CLASSROOMS_SYNC_SHEET} sheet for progress.`).join("\n"),
+    ui.ButtonSet.OK
+  );
+  return summary;
+}
+
+function menuStopClassroomsAccountSync() {
+  const ui = SpreadsheetApp.getUi();
+  const confirmed = ui.alert("Stop classrooms@ sync?", "This removes its continuation trigger. Completed work is kept.", ui.ButtonSet.YES_NO);
+  if (confirmed !== ui.Button.YES) return { cancelled: true };
+  const state = stopClassroomsAccountSync();
+  ui.alert("classrooms@ sync stopped", describeClassroomsAccountSync(state).join("\n"), ui.ButtonSet.OK);
+  return state;
+}
+
+function menuInstallClassroomsAccountSyncTrigger() {
+  const result = installClassroomsAccountSyncTrigger();
+  SpreadsheetApp.getUi().alert(
+    result.alreadyInstalled
+      ? "A daily classrooms@ membership trigger is already installed. Nothing changed."
+      : "Installed a daily trigger that reconciles classrooms@ membership around 4am."
+  );
+  return result;
 }
 
 // ===== Menu Handlers (no-arg, use IACS filter from settings) =====
@@ -325,6 +411,10 @@ function describeCourseStateListing(listing) {
   if (listing.notFoundInListing) {
     lines.push(`  Fell back to direct lookup for: ${listing.notFoundInListing}`);
   }
+  if (listing.listErrors && listing.listErrors.length) {
+    lines.push(`  Listing errors (continued with direct lookups): ${listing.listErrors.length}`);
+    listing.listErrors.forEach(item => lines.push(`    ${item.state}: ${item.error}`));
+  }
   return lines;
 }
 
@@ -358,6 +448,50 @@ function menuRefreshSISCourseStates() {
   lines.push(...describeCourseStateListing(res.listing));
   ui.alert("Google Classroom Course States", lines.join("\n"), ui.ButtonSet.OK);
   return res;
+}
+
+function showSelectedSISCourseResult(title, summary) {
+  const lines = [
+    `Selected rows: ${summary.selected}`,
+    `Successful: ${typeof summary.checked === "number" ? summary.checked : summary.updated}`
+  ];
+  if (summary.changed) lines.push(`Recorded state changes: ${summary.changed}`);
+  if (summary.alreadySet) lines.push(`Already ${summary.state}: ${summary.alreadySet}`);
+  if (summary.skipped) lines.push(`Skipped: ${summary.skipped}`);
+  if (summary.errors) lines.push(`Errors (also written to gcStateError): ${summary.errors}`);
+  if (summary.details && summary.details.length) lines.push("", ...summary.details);
+  SpreadsheetApp.getUi().alert(title, lines.join("\n"), SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+function menuRefreshSelectedSISCourseStates() {
+  const summary = refreshSelectedSISCourseStates();
+  showSelectedSISCourseResult("Selected Classroom Course States", summary);
+  return summary;
+}
+
+function menuSetSelectedSISCourseState(targetState, verb) {
+  const context = getSelectedSISCourseRows();
+  const ui = SpreadsheetApp.getUi();
+  const confirmed = ui.alert(
+    `${verb} selected Classroom courses?`,
+    `This will request ${targetState} for ${context.rows.length} selected SIS class row(s). Continue?`,
+    ui.ButtonSet.YES_NO
+  );
+  if (confirmed !== ui.Button.YES) {
+    SpreadsheetApp.getActive().toast(`${verb} cancelled`, "SIS Sync", 5);
+    return { cancelled: true, selected: context.rows.length };
+  }
+  const summary = setSelectedSISCourseState(targetState);
+  showSelectedSISCourseResult(`Selected courses set ${targetState}`, summary);
+  return summary;
+}
+
+function menuActivateSelectedSISCourses() {
+  return menuSetSelectedSISCourseState("ACTIVE", "Activate");
+}
+
+function menuArchiveSelectedSISCourses() {
+  return menuSetSelectedSISCourseState("ARCHIVED", "Archive");
 }
 
 // ===== Archive handlers =====
