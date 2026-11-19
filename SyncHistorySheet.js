@@ -39,5 +39,10 @@ function logSyncOperation(action, status, details) {
     error: details && details.error ? String(details.error) : ""
   };
   // Use push() instead of update() - this is an append-only log, no need to scan 256k rows!
-  sheet.push(row);
+  // Rotation locks only its final source deletion/trim, not the archive copy.
+  // This also prevents two appenders from racing a grid resize.
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(30000);
+  try { sheet.push(row); }
+  finally { lock.releaseLock(); }
 }

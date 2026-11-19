@@ -30,35 +30,90 @@ function resetStudents() {
   ss.reset();
 }
 
+// Current roster cache: update by course/student key, never append snapshots.
 function fetchAllTheStudents() {
-  const cs = CoursesSheet();
-  const courses = cs.read();
-  const ss = StudentsSheet();
-  //ss.reset();
-  let teachers = [];
-  let first = true
-  let count = 0;
-  for (let course of courses) {
-    if (first) {
-      first = false // skip first row
-    } else {
-      if (!course.fetchedStudents) {
-        try {
-          let students = Classroom.Courses.Students.list(course.id).students
-          if (students) {
-            students.map((t) => ss.push({ ...t, email: t.profile.emailAddress, name: t.profile.name.fullName }))
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) {
+    console.log("Student roster refresh deferred: another roster maintenance job is running.");
+    return { busy: true };
+  }
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName("Students");
+    const coursesSheet = ss.getSheetByName("Courses");
+    if (!sheet || !coursesSheet) throw new Error("Students or Courses sheet missing");
+    const courseHeaders = coursesSheet.getRange(1, 1, 1, coursesSheet.getLastColumn()).getValues()[0];
+    const idCol = courseHeaders.indexOf("id");
+    const fetchedCol = courseHeaders.indexOf("fetchedStudents");
+    if (idCol < 0 || fetchedCol < 0) throw new Error("Courses roster headers missing");
+    assertStudentRosterHeaders_(sheet);
+    const rows = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getValues() : [];
+    const index = new Map();
+    const freeRows = [];
+    rows.forEach((row, i) => {
+      if (!row.some(v => v !== "")) { freeRows.push(i + 2); return; }
+      const key = studentRosterKey_(row[0], row[1]);
+      if (index.has(key)) throw new Error("Duplicate student roster keys: run roster maintenance first");
+      index.set(key, { row: i + 2, values: row });
+    });
+    const courses = coursesSheet.getLastRow() > 1
+      ? coursesSheet.getRange(2, 1, coursesSheet.getLastRow() - 1, courseHeaders.length).getValues()
+        .map((row, i) => ({ id: row[idCol], fetched: row[fetchedCol], row: i + 2 }))
+        .filter(course => course.id)
+      : [];
+    const fetchedTime = value => {
+      if (typeof value === "boolean" || !value) return 0;
+      const timestamp = new Date(value).getTime();
+      return Number.isFinite(timestamp) ? timestamp : 0;
+    };
+    courses.sort((a, b) => fetchedTime(a.fetched) - fetchedTime(b.fetched));
+    let refreshed = 0, failed = 0;
+    for (const course of courses) {
+      if (fetchedTime(course.fetched) > Date.now() - 6 * 60 * 60 * 1000) continue;
+      try {
+        const seen = new Set();
+        let pageToken;
+        do {
+          const options = { pageSize: 100 };
+          if (pageToken) options.pageToken = pageToken;
+          const response = Classroom.Courses.Students.list(String(course.id), options);
+          for (const student of response.students || []) {
+            const key = studentRosterKey_(course.id, student.userId);
+            const values = [String(course.id), String(student.userId), student.profile.emailAddress || "",
+              student.profile.name.fullName || "", JSON.stringify(student.profile)];
+            const existing = index.get(key);
+            let target = existing && existing.row;
+            if (!target) target = freeRows.length ? freeRows.pop() : sheet.getLastRow() + 1;
+            if (!existing || JSON.stringify(existing.values) !== JSON.stringify(values)) {
+              ensureRosterGrid_(sheet, target, 5);
+              sheet.getRange(target, 1, 1, 5).setValues([rosterLiteralRow_(values)]);
+            }
+            index.set(key, { row: target, values });
+            seen.add(key);
           }
-          course.fetchedStudents = true;
-        } catch (err) {
-          course.fetchedStudents = JSON.stringify(err);
+          pageToken = response.nextPageToken;
+        } while (pageToken);
+        // Only retire absent memberships after every page of this course succeeded.
+        for (const [key, entry] of index) {
+          if (String(entry.values[0]) === String(course.id) && !seen.has(key)) {
+            sheet.getRange(entry.row, 1, 1, 5).clearContent();
+            freeRows.push(entry.row);
+            index.delete(key);
+          }
         }
-
+        coursesSheet.getRange(course.row, fetchedCol + 1).setValue(new Date().toISOString());
+        refreshed++;
+      } catch (error) {
+        failed++;
+        coursesSheet.getRange(course.row, fetchedCol + 1).setValue("ERROR: " + error.message);
+        console.error("Student roster course refresh failed: " + error.message);
       }
     }
-    SpreadsheetApp.flush();
-    count += 1;
-    console.log('Completed students for ', count, 'of', courses.length, course)
-  }
+    const summary = { refreshed, failed, memberships: index.size };
+    console.log(JSON.stringify(summary));
+    if (failed) throw new Error("Student roster refresh failed for " + failed + " courses; successful courses saved");
+    return summary;
+  } finally { lock.releaseLock(); }
 }
 
 function fetchAllTheCourses() {

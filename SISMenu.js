@@ -37,6 +37,8 @@ function setupTermMenus(ui) {
     .addSeparator()
     .addSubMenu(classroomsAccountMenu)
     .addSeparator()
+    .addItem("Install Daily Data Retention", "menuInstallRosterMaintenance")
+    .addItem("Data Retention Status", "menuRosterRetentionStatus")
     .addItem("Status Report", "getSyncStatusReport")
     .addToUi();
 }
@@ -688,4 +690,18 @@ function saveSelectedSchools(selectedIds) {
     // ignore toast failure
   }
   return { success: true, count: ids.length };
+}
+
+
+function menuInstallRosterMaintenance() {
+  const result = installRosterMaintenance();
+  SpreadsheetApp.getUi().alert("Data Retention", JSON.stringify(result, null, 2), SpreadsheetApp.getUi().ButtonSet.OK);
+  return result;
+}
+
+function menuRosterRetentionStatus() {
+  const props = PropertiesService.getDocumentProperties();
+  const last = props.getProperty("rosterMaintenanceLastResult") || "No maintenance has completed yet.";
+  const folder = props.getProperty("rosterArchiveFolderId");
+  SpreadsheetApp.getUi().alert("Data Retention", last + (folder ? "\nArchive folder: https://drive.google.com/drive/folders/" + folder : ""), SpreadsheetApp.getUi().ButtonSet.OK);
 }
