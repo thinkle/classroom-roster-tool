@@ -62,6 +62,10 @@ function classroomsSyncCourseRows() {
   return { sheet, rows, byId };
 }
 
+function classroomsSyncHasPendingRemovals() {
+  return classroomsSyncCourseRows().rows.some(row => row.values[6] === "remove_pending");
+}
+
 function writeClassroomsSyncCourse(course, action, status, error, state, existingRow) {
   const values = [[state.runId, String(course.id || ""), String(course.name || ""),
     String(course.courseState || "UNKNOWN").toUpperCase(), String(course.ownerId || ""),
@@ -111,6 +115,11 @@ function startClassroomsAccountSync() {
   const state = newClassroomsSyncState();
   if (!state.account) throw new Error("The classroomsAccountEmail sync setting is blank");
   resetClassroomsSyncSheet(state);
+  // Install the safety net before making any Classroom API call. Some teacher
+  // removals can take long enough that Apps Script kills the execution before
+  // the end-of-chunk scheduling code runs. The sheet rows are already durable,
+  // so the next trigger invocation can naturally resume from them.
+  scheduleClassroomsSyncContinuation();
   return runClassroomsAccountSyncChunk();
 }
 
@@ -183,7 +192,21 @@ function runClassroomsAccountSyncChunk() {
   try {
     const state = readClassroomsSyncState();
     if (!state) throw new Error("No classrooms account sync has been started");
-    if (state.phase === "complete" || state.phase === "stopped") return state;
+    // Script properties and the visible progress sheet can get out of sync if
+    // an execution is killed between row writes and the final state write.
+    // Never tear down the worker while the durable queue still has work.
+    if (state.phase === "complete" && classroomsSyncHasPendingRemovals()) {
+      state.phase = "remove_inactive";
+      state.pageToken = "";
+      writeClassroomsSyncState(state);
+    } else if (state.phase === "complete" || state.phase === "stopped") {
+      removeClassroomsContinuationTriggers();
+      return state;
+    }
+    // Schedule before the slow work, not after it. If Google terminates this
+    // invocation, row-level status writes still record progress and a future
+    // invocation is already guaranteed.
+    scheduleClassroomsSyncContinuation();
     if (state.phase === "inventory_memberships") inventoryClassroomsMembershipChunk(state);
     else if (state.phase === "remove_inactive") removeInactiveClassroomsChunk(state);
     else if (state.phase === "scan_active") addActiveClassroomsChunk(state);
