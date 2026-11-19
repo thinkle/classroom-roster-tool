@@ -4,6 +4,24 @@ Google Apps Script talking to Aspen (OneRoster) and Google Classroom, with
 spreadsheet-backed state. Notes below are things that have actually bitten us
 here — read them before designing a batch job or touching the sheets.
 
+## Finish by committing and pushing
+
+Completed work belongs on GitHub, not only on this laptop. Document what changed
+and how it was verified, commit the intended changes, and push all local commits
+on the working branch to its configured upstream before calling the task done.
+Do not leave commits unpushed unless the user explicitly requests local-only
+work. If a push fails, report the blocker and which commits remain local.
+
+Inspect pre-existing changes and unpushed commits before staging. Describe their
+scope accurately and preserve their history; do not discard or silently fold
+unrelated work into a misleading commit. Stage explicit paths and keep secrets,
+student records, exports, and credentials out of Git. Never force-push or rewrite
+shared history as a routine way to finish a task.
+
+GitHub synchronization and Apps Script deployment are separate operations.
+Verify the pushed branch matches the local commit and report deployment status
+separately; committing or pushing does not deploy the script.
+
 ## Design for arbitrary failure, not for a quota contract
 
 Apps Script is capricious. It will pull the plug part way through a run, and it
