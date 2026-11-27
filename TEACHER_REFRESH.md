@@ -46,7 +46,7 @@ observed. API failure, empty teacher response, missing email, ambiguous primary,
 disabled term and stale recorded ownership are separate diagnostic signals.
 
 Local Google authorization returned HTTP 403 for direct Sheets, Classroom and
-execution-inventory APIs. The connected Sheets plugin could read the two SIS
+execution-inventory APIs; the logged-in browser later allowed trigger inspection. The connected Sheets plugin could read the two SIS
 tabs. All 18 Classroom course reads were blocked, so actual ownership,
 membership, deletions and former teachers are **unresolved**, not assumed correct.
 The per-section report is kept outside Git; raw live exports are not committed.
@@ -63,7 +63,8 @@ The per-section report is kept outside Git; raw live exports are not committed.
   fetched Aspen class/course/teacher details and applied current term settings.
 - `scheduledCreateSISSyncClasses` had an additional early return for created
   rows, then checked term enablement/date before invoking creation. The source
-  says to install it daily; its actual installed schedule could not be verified.
+  suggests a daily trigger, but the browser later confirmed its installed
+  schedule is weekly, every Friday from midnight to 1am (project timezone).
 - Creation derived ownerId from API teacher email, then converter results, then
   explicit params. It did **not** use stored gcOwnerEmail as its source. Errors
   and empty responses could both result in the generic missing-owner skip.
@@ -195,3 +196,12 @@ members. Six further synthetic tests cover retry recovery, duplicate detection,
 permission failures, owner checks, pagination and existing IDs. Total: 37 passing
 tests. Approval to lift the earlier clasp hold was requested explicitly; until
 received, the repair remains undeployed and unexecuted.
+
+## Browser-confirmed schedules
+
+The project Triggers UI shows nine triggers owned by the logged-in account,
+running HEAD. `scheduledCreateSISSyncClasses` is a Week timer, Every Friday,
+Midnight to 1am, project timezone America/New_York. `addSISSyncTeachers` is an
+Hour timer, Every hour. Both showed zero percent errors. Their edit dialogs were
+cancelled without saving. Course-state, shared-account and retention triggers
+are also installed. No new metadata trigger was present or installed.
