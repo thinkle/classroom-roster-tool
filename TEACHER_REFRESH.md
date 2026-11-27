@@ -10,7 +10,7 @@ HEAD also contains `ChristyInvestigation.js`, absent from Git. It was preserved
 outside the repository; **a future push must merge that file from a fresh clone**.
 Do not run `clasp pull` over this checkout or push this checkout without that
 merge. `clasp deployments` reports one HEAD deployment; no versioned deployment
-was substituted for HEAD in the comparison. No Apps Script push was performed.
+was substituted for HEAD in the comparison. No Apps Script push had been performed at that initial comparison; see the approved deployment below.
 
 Only SIS Classes and SIS Term Settings were read in the workbook. Aspen reads
 used classes, teachers, teacher profiles and **role-filtered teacher enrollments**.
@@ -194,8 +194,7 @@ and [Course.id](https://developers.google.com/workspace/classroom/reference/rest
 The repair is never scheduled, does not transfer ownership, and adds no extra
 members. Six further synthetic tests cover retry recovery, duplicate detection,
 permission failures, owner checks, pagination and existing IDs. Total: 37 passing
-tests. Approval to lift the earlier clasp hold was requested explicitly; until
-received, the repair remains undeployed and unexecuted.
+tests. Approval to lift the earlier clasp hold was requested explicitly; approval was subsequently received and the completed deployment is recorded below.
 
 ## Browser-confirmed schedules
 
@@ -205,3 +204,33 @@ Midnight to 1am, project timezone America/New_York. `addSISSyncTeachers` is an
 Hour timer, Every hour. Both showed zero percent errors. Their edit dialogs were
 cancelled without saving. Course-state, shared-account and retention triggers
 are also installed. No new metadata trigger was present or installed.
+
+## Approved deployment and live validation
+
+On November 27 the user explicitly approved clasp push and running the six-course
+repair. A fresh clone matched the previously inspected HEAD. Version 1 was saved
+before the push. The complete release preserved ChristyInvestigation.js and the
+unchanged credential file. A post-push clone exactly matched all 36 release
+files. The remote-only investigation utility is now also preserved verbatim in
+this repository in a separate provenance commit; it was never invoked.
+
+The repair ran in the logged-in Apps Script editor, 9:32:47–9:33:20 AM
+America/New_York, after clasp run reported missing local API execution
+credentials. All six courses were newly created and their sheet records read
+back successfully. All six expected-SIS snapshots are assigned. Both T2 terms
+remain disabled. No extra metadata trigger was installed.
+
+The deployed read-only audit completed for all 24 courses using existing script
+authorization. All actual owners match recorded owners; all courses are
+PROVISIONED. The 18 unambiguous assignments, including the six new courses,
+match actual owners and teacher membership. Four WEL 008 sections (003–006)
+have ambiguous primary flags and six missing teacher memberships in total.
+MUS 006-006 and WEL 006-001 still have unresolved Aspen staff-profile HTTP 500s.
+No extra teachers were observed in the 22 complete membership comparisons;
+the two failed SIS lookups cannot establish absence of former teachers.
+
+No existing memberships/owners were changed. No student rosters were read and
+no email was sent. Term enablement, student enrollment and repairs to existing
+courses remain separate decisions. The full per-section report is stored
+outside Git at classroom-roster-teacher-audit-2026-11-27.md, alongside this repo.
+The 37 local regression tests passed before deployment.

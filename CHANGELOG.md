@@ -87,7 +87,7 @@ been verified as part of this GitHub synchronization.
 The existing commits are retained unchanged. Their original titles and dates
 are preserved rather than rewriting history.
 
-## 2026-11-27 — SIS teacher metadata refresh (not deployed)
+## 2026-11-27 — SIS teacher metadata refresh and approved T2 repair
 
 Separate expected SIS assignments from recorded Classroom ownership; refresh
 metadata before creation/term gates and through a dedicated daily/manual handler.
@@ -105,3 +105,13 @@ The user corrected Nolan's role during diagnosis; API rechecks immediately
 returned his profile/email and both WEL 005 T2 teacher users. Added a targeted,
 alias-protected six-course repair at the user's subsequent request. Deployment
 and execution remain subject to lifting the user's original clasp hold.
+
+The user subsequently approved deployment and execution. Saved Apps Script
+version 1, preserved remote-only source and credentials, pushed the complete
+release, and verified the result by fresh clone. The six requested courses were
+created and verified with intended owners/members; both T2 terms remain disabled.
+A live read-only audit succeeded for all 24 courses: recorded/actual owners all
+match, 18 expected assignments match, four WEL 008 courses have six missing
+teacher memberships and ambiguous primaries, and two SIS profile lookups remain
+HTTP 500. No existing membership/ownership repairs were performed. Preserved the
+pre-existing remote investigation utility verbatim in a separate commit.
