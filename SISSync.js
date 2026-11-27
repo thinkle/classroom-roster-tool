@@ -30,7 +30,7 @@ function previewClass(sisClassId, params = {}, converter = null) {
   const classroomData = gatherClassroomData(sisClassId);
   const { sisClass } = classroomData;
   persistSISTeacherAssignment(sisClassId, classroomData.teacherAssignment);
-  if (["api_failure", "unresolved_teacher", "missing_email", "ambiguous_primary"].includes(classroomData.teacherAssignment.status) && !params.ownerId) {
+  if (["api_failure", "unresolved_teacher", "missing_email"].includes(classroomData.teacherAssignment.status) && !params.ownerId) {
     throw new Error(`Teacher assignment requires review for ${sisClassId}: ${classroomData.teacherAssignment.status}`);
   }
   logOperation("SISSync", "previewClass", `gathered id=${sisClassId}`);
@@ -94,9 +94,10 @@ function createAndLogCourseIfNotAlreadyCreated(sisClassId, params = {}, converte
     if (classroomData.teacherAssignment.status === "api_failure") {
       throw new Error(`Teacher lookup failed for ${sisClassId}: ${classroomData.teacherAssignment.error}`);
     }
-    if (["ambiguous_primary", "missing_email", "unresolved_teacher"].includes(classroomData.teacherAssignment.status) && !params.ownerId) {
+    if (["missing_email", "unresolved_teacher"].includes(classroomData.teacherAssignment.status) && !params.ownerId) {
       throw new Error(`Teacher assignment requires review for ${sisClassId}: ${classroomData.teacherAssignment.status}`);
     }
+    if (classroomData.teacherAssignment.warning) console.warn(`[SIS owner ${sisClassId}] ${classroomData.teacherAssignment.warning}`);
     recordSISClass(classroomData.sisClass, "pending");
     const finalConverter = converter || getDefaultConverter();
     const courseParams = getGoogleClassroomCreateParams(classroomData, termResolvedSettings.params, finalConverter);

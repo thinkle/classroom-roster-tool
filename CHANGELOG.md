@@ -115,3 +115,19 @@ match, 18 expected assignments match, four WEL 008 courses have six missing
 teacher memberships and ambiguous primaries, and two SIS profile lookups remain
 HTTP 500. No existing membership/ownership repairs were performed. Preserved the
 pre-existing remote investigation utility verbatim in a separate commit.
+
+## 2026-11-27 — First-listed owner fallback
+
+User-approved policy: use the first listed primary teacher when multiple primaries
+are exported, preserving a visible warning and existing Classroom ownership.
+Keep failed/incomplete lookups blocked, and distinguish fallback differences
+from confirmed ownership errors. All 41 tests pass. Read-only Aspen UI checks
+identified Gabriela Gil, Jaime Sullivan and Jahaziel Nieves with blank OneRoster
+roles; all three teacher-profile lookups still return HTTP 500. No staff fields
+were changed. Corrected earlier inferred full names to Grace Nealey and Jeffrey
+Smith; the underlying emails and audit findings are unchanged.
+
+Deployed the fallback after saving rollback version 2; verified all 36 files by
+readback. A live read-only 24-section audit confirmed selected fallbacks and
+unchanged existing owners. No extra course creation or membership/staff/term
+changes were performed.

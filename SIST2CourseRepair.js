@@ -57,7 +57,7 @@ function createMissing2026MST2Courses() {
         }
         const data = gatherClassroomData(target.sisClassId);
         const assignment = persistSISTeacherAssignment(target.sisClassId, data.teacherAssignment);
-        if (assignment.status !== "assigned" || assignment.ownerEmail !== target.ownerEmail) {
+        if (!["assigned", "ambiguous_primary"].includes(assignment.status) || assignment.ownerEmail !== target.ownerEmail) {
           throw new Error(`SIS owner requires review: ${assignment.status}, ${assignment.ownerEmail || "unresolved"}`);
         }
         if (!data.sisClass.school || data.sisClass.school.sourcedId !== "SKL000000Giyaj" ||

@@ -42,18 +42,24 @@ function classifySISTeacherAssignment(users, enrollments) {
   const unresolvedIds = ids.filter(id => !teachers.some(u => u.sourcedId === id));
   const missingEmailIds = teachers.filter(u => !u.email).map(u => u.sourcedId);
   const candidates = primaryIds.length ? primaryIds : teachers.map(u => u.sourcedId);
-  const owner = candidates.length === 1 ? teachers.find(u => u.sourcedId === candidates[0]) : null;
+  // A unique primary wins. For ties, use the order in class-teacher users,
+  // as requested by the roster administrator; enrollment order is not a rank.
+  const owner = teachers.find(u => candidates.includes(u.sourcedId)) || null;
   let status = "assigned";
   if (unresolvedIds.length) status = "unresolved_teacher";
   else if (missingEmailIds.length) status = "missing_email";
   else if (!teachers.length) status = "empty";
-  else if (!owner) status = "ambiguous_primary";
+  else if (candidates.length > 1) status = "ambiguous_primary";
+  const usable = status === "assigned" || status === "ambiguous_primary";
   return { status, teachers, primaryIds, unresolvedIds, missingEmailIds,
     ambiguousPrimary: candidates.length > 1,
     teacherEmails: [...new Set(teachers.map(u => u.email).filter(Boolean))].sort(),
-    ownerEmail: status === "assigned" ? owner.email : "",
-    owner: status === "assigned" ? owner : null,
-    ownerBasis: primaryIds.length ? "enrollment.primary" : "sole_teacher",
+    ownerEmail: usable && owner ? owner.email : "",
+    owner: usable ? owner : null,
+    ownerBasis: candidates.length > 1
+      ? (primaryIds.length ? "first_listed_primary" : "first_listed_teacher")
+      : (primaryIds.length ? "enrollment.primary" : "sole_teacher"),
+    warning: status === "ambiguous_primary" ? "Multiple owner candidates; using the first listed teacher for new courses" : "",
     teacherResponseEmpty: users.length === 0 };
 }
 
@@ -83,7 +89,8 @@ function lookupSISTeacherAssignment(classId, schoolId) {
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
     console.error(`[SIS teacher lookup ${classId}] ${message}`);
-    return { ...classifySISTeacherAssignment(users, enrollments), status: "api_failure", error: message };
+    return { ...classifySISTeacherAssignment(users, enrollments), status: "api_failure", error: message,
+      owner: null, ownerEmail: "" };
   }
 }
 
@@ -93,7 +100,7 @@ function persistSISTeacherAssignment(classId, assignment) {
   if (ensureHeaderColumns(sheet, sisTeacherColumns()).added) clearSISClassCache();
   const now = new Date().toISOString();
   const patch = { sisClassId: classId, sisTeacherAttemptAt: now,
-    sisTeacherLookupStatus: assignment.status, sisTeacherError: assignment.error || "" };
+    sisTeacherLookupStatus: assignment.status, sisTeacherError: assignment.error || assignment.warning || "" };
   if (!["api_failure", "unresolved_teacher", "missing_email"].includes(assignment.status)) {
     Object.assign(patch, { sisExpectedTeacherEmails: assignment.teacherEmails.join(", "),
       sisExpectedOwnerEmail: assignment.ownerEmail, sisTeacherSnapshot: JSON.stringify(assignment),
@@ -154,7 +161,9 @@ function auditSISClassroomTeachers(row, assignment) {
   const reliable = !["api_failure", "unresolved_teacher", "missing_email"].includes(assignment.status);
   if (!reliable) result.unresolved.push(assignment.error || assignment.status);
   if (assignment.ambiguousPrimary) result.unresolved.push("ambiguous_primary");
-  if (assignment.ownerEmail && sisTeacherEmail(row.gcOwnerEmail) !== assignment.ownerEmail) result.findings.push("stale_recorded_owner");
+  if (assignment.ownerEmail && sisTeacherEmail(row.gcOwnerEmail) !== assignment.ownerEmail) {
+    result.findings.push(assignment.ambiguousPrimary ? "recorded_owner_differs_from_fallback" : "stale_recorded_owner");
+  }
   if (!row.gcId) { result.findings.push("no_recorded_course"); return result; }
   try {
     const course = Classroom.Courses.get(String(row.gcId));
@@ -163,7 +172,9 @@ function auditSISClassroomTeachers(row, assignment) {
     try {
       result.actualOwnerEmail = sisTeacherEmail(Classroom.UserProfiles.get(String(course.ownerId)).emailAddress);
       if (!result.actualOwnerEmail) throw new Error("Owner profile has no email");
-      if (assignment.ownerEmail && result.actualOwnerEmail !== assignment.ownerEmail) result.findings.push("wrong_owner");
+      if (assignment.ownerEmail && result.actualOwnerEmail !== assignment.ownerEmail) {
+        result.findings.push(assignment.ambiguousPrimary ? "owner_differs_from_fallback" : "wrong_owner");
+      }
       if (sisTeacherEmail(row.gcOwnerEmail) !== result.actualOwnerEmail) result.findings.push("recorded_actual_owner_mismatch");
     } catch (error) { result.unresolved.push(`Owner: ${error.message}`); console.error(row.sisClassId, error.message); }
     const members = [];

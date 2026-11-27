@@ -38,12 +38,12 @@ test('API failures, malformed response, and unresolved enrollment users preserve
   api(ctx,[],[enrollment('unknown')]);const result=ctx.refreshSISTeacherMetadataForClass('c','s');assert(result.teacherResponseEmpty);assert.equal(row.sisTeacherLookupStatus,'api_failure');assert.equal(row.sisExpectedOwnerEmail,'a@example.invalid');
   ctx.UrlFetchApp={fetch:()=>({getResponseCode:()=>200,getContentText:()=> '{}'})};ctx.refreshSISTeacherMetadataForClass('c','s');assert.equal(row.sisTeacherLookupStatus,'api_failure');assert.equal(row.sisTeacherSnapshot,snapshot);
 });
-test('missing email and ambiguous primaries differ from unassigned; primary selection ignores response order',()=>{
+test('missing email and ambiguous primaries differ from unassigned; a unique primary takes precedence',()=>{
   const {ctx}=harness();
   assert.equal(ctx.classifySISTeacherAssignment([teacher('a','')],[enrollment('a')]).status,'missing_email');
   const users=[teacher('b','b@example.invalid'),teacher('a','a@example.invalid')];
   assert.equal(ctx.classifySISTeacherAssignment(users,[enrollment('b',false),enrollment('a')]).ownerEmail,'a@example.invalid');
-  const result=ctx.classifySISTeacherAssignment(users,[enrollment('a'),enrollment('b')]);assert.equal(result.status,'ambiguous_primary');assert.equal(result.ownerEmail,'');
+  const result=ctx.classifySISTeacherAssignment(users,[enrollment('a'),enrollment('b')]);assert.equal(result.status,'ambiguous_primary');assert.equal(result.ownerEmail,'b@example.invalid');assert.equal(result.ownerBasis,'first_listed_primary');assert(result.warning);
   assert.equal(ctx.classifySISTeacherAssignment(users,[enrollment('a',false),enrollment('b',false)]).status,'ambiguous_primary');
 });
 test('already-created manual creation refreshes metadata but cannot create or rewrite ownership',()=>{
@@ -110,4 +110,27 @@ test('preview and pending/error records cannot erase existing IDs, owners or his
   const {ctx,row,table}=harness();vm.runInContext(fs.readFileSync('SISClassesSheet.js','utf8'),ctx);ctx.getSISClassesTable=()=>table;
   row.syncStatus='failed';ctx.recordSISClass({sourcedId:'c'},'preview',{gcOwnerEmail:'new@example.invalid'});assert.equal(row.gcOwnerEmail,'override@example.invalid');assert.equal(row.syncStatus,'failed');
   ctx.recordSISClass({sourcedId:'c'},'failed',{error:'test'});assert.equal(row.gcId,'gc');assert.equal(row.gcOwnerEmail,'override@example.invalid');assert.equal(row.notes,'keep');assert.equal(row.archiveResult,'keep history');
+});
+test('multiple primaries create for the first listed primary, keep the warning and preserve recorded courses',()=>{
+  const {ctx,row}=harness();const assignment=ctx.classifySISTeacherAssignment([teacher('b','b@example.invalid'),teacher('a','a@example.invalid')],[enrollment('a'),enrollment('b')]);
+  ctx.gatherClassroomData=()=>({sisClass:{sourcedId:'c'},teacherAssignment:assignment,ownerId:assignment.ownerEmail,name:'Class'});
+  let created=0;ctx.createGoogleClassroom=params=>{created++;assert.equal(params.ownerId,'b@example.invalid');return {id:'new'}};
+  assert(ctx.createAndLogCourseIfNotAlreadyCreated('c').alreadyExists);assert.equal(created,0);assert.equal(row.gcOwnerEmail,'override@example.invalid');assert.equal(row.sisTeacherLookupStatus,'ambiguous_primary');assert(row.sisTeacherError.includes('first listed'));
+  row.gcId='';ctx.applyTermSettingsToParams=()=>({createEnabled:true,params:{}});ctx.recordSISClass=()=>{};
+  assert.equal(ctx.createAndLogCourseIfNotAlreadyCreated('c',{},()=>({})).classroomId,'new');assert.equal(created,1);
+});
+test('a unique primary beats the first non-primary, while ties follow teacher-user order',()=>{
+  const {ctx}=harness();const users=[teacher('extra','extra@example.invalid'),teacher('b','b@example.invalid'),teacher('a','a@example.invalid')];
+  assert.equal(ctx.classifySISTeacherAssignment(users,[enrollment('a'),enrollment('b',false)]).ownerEmail,'a@example.invalid');
+  const tied=ctx.classifySISTeacherAssignment(users,[enrollment('a'),enrollment('b')]);assert.equal(tied.ownerEmail,'b@example.invalid');
+  const noPrimary=ctx.classifySISTeacherAssignment(users,[enrollment('a',false),enrollment('b',false)]);assert.equal(noPrimary.ownerEmail,'extra@example.invalid');assert.equal(noPrimary.ownerBasis,'first_listed_teacher');
+});
+test('audit describes an ambiguous-owner fallback difference without claiming a wrong owner',()=>{
+  const {ctx,row}=harness();const assignment=ctx.classifySISTeacherAssignment([teacher('b','b@example.invalid'),teacher('a','a@example.invalid')],[enrollment('a'),enrollment('b')]);
+  ctx.Classroom={Courses:{get:()=>({ownerId:'actual'}),Teachers:{list:()=>({teachers:[{profile:{emailAddress:'a@example.invalid'}}]})}},UserProfiles:{get:()=>({emailAddress:'a@example.invalid'})}};
+  const result=ctx.auditSISClassroomTeachers(row,assignment);assert(result.findings.includes('owner_differs_from_fallback'));assert(!result.findings.includes('wrong_owner'));assert(result.unresolved.includes('ambiguous_primary'));assert.equal(row.gcOwnerEmail,'override@example.invalid');
+});
+test('a later enrollment API failure cannot expose a partial teacher as an owner',()=>{
+  const {ctx}=harness();ctx.UrlFetchApp={fetch:url=>({getResponseCode:()=>url.includes('/enrollments')?500:200,getContentText:()=>JSON.stringify({users:[teacher('a','a@example.invalid')]})})};
+  const result=ctx.lookupSISTeacherAssignment('c','s');assert.equal(result.status,'api_failure');assert.equal(result.owner,null);assert.equal(result.ownerEmail,'');
 });

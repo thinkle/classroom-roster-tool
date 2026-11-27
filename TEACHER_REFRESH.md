@@ -90,14 +90,13 @@ teacher enrollments filtered server-side with `role='teacher'`. It validates
 returned roles and class IDs. Missing enrollment users are looked up through the
 teacher endpoint; failure stays an explicit failed lookup. No response order
 implies primary. A single enrollment primary selects an owner, or a sole teacher
-can be selected with the explicit `sole_teacher` basis. Multiple candidates
-require review. Deleted enrollment records are ignored. Future T2 enrollment
+can be selected with the explicit `sole_teacher` basis. Multiple candidates use the first listed primary (or first listed teacher when no primary is identified), with ambiguity retained as a warning. Deleted enrollment records are ignored. Future T2 enrollment
 begin dates do not hide teachers assigned to next term.
 
 Expected state is recorded separately in appended, header-resolved columns:
 
 - `sisExpectedTeacherEmails`, `sisExpectedOwnerEmail`, `sisTeacherSnapshot`:
-  latest complete successful snapshot; expected owner is blank for ambiguity.
+  latest complete successful snapshot; ambiguous owner uses the first-listed fallback with a visible warning.
 - `sisTeacherCheckedAt`: timestamp of that snapshot.
 - `sisTeacherAttemptAt`, `sisTeacherLookupStatus`, `sisTeacherError`: latest
   attempt, including failure. Check status before treating a retained snapshot
@@ -120,8 +119,7 @@ none was installed during this work. No batch-size/time caps were added.
 
 Creation uses one fresh detail snapshot for conversion and preserves explicit
 owner params. Failed teacher lookups block new creation rather than recording an
-unassigned skip. Ambiguity/missing email require review or an explicit owner
-parameter. Any existing gcId prevents duplicate creation, regardless of status.
+unassigned skip. Missing email requires review or an explicit owner parameter. Multiple owner candidates use the first-listed fallback and retain an ambiguity warning. Any existing gcId prevents duplicate creation, regardless of status.
 Preview cannot rewrite a row with a gcId. Sparse error/pending records preserve
 existing IDs and owner values. Preview failures are isolated per class.
 
@@ -141,7 +139,7 @@ owner, actual/recorded owner mismatch, wrong expected owner, missing teachers,
 and former-or-extra teachers. Additional members may be intentional: these are
 review candidates, never automatic removal instructions. Permission failures and
 partial teacher lookups are unresolved; incomplete SIS data cannot imply all
-current members are former teachers. Ambiguous owners are not guessed.
+current members are former teachers. Fallback-owner differences are labeled separately from confirmed wrong-owner findings; the first-listed policy does not prove a unique SIS primary.
 
 ## Validation and proposed rollout
 
@@ -234,3 +232,41 @@ no email was sent. Term enablement, student enrollment and repairs to existing
 courses remain separate decisions. The full per-section report is stored
 outside Git at classroom-roster-teacher-audit-2026-11-27.md, alongside this repo.
 The 37 local regression tests passed before deployment.
+
+## First-listed policy and remaining staff export checks
+
+At the user's request, multiple primary teacher candidates now select the first
+candidate in the class-teacher user response, retaining status ambiguous_primary,
+ownerBasis first_listed_primary and a visible warning in sisTeacherError. A
+unique primary still wins even when another teacher appears first. With multiple
+teachers and no primary flags, first_listed_teacher is used. Creation and preview
+accept these fallbacks; missing profiles/emails and API failures remain distinct
+and blocked. Existing course IDs and owners are preserved. Audit differences
+from a fallback are called owner_differs_from_fallback and
+recorded_owner_differs_from_fallback, not confirmed wrong ownership.
+
+The logged-in Aspen staff UI identified the three remaining failed staff IDs:
+Gabriela Gil (STF0000018m0KK, MUS 006-006), Jaime Sullivan
+(STF000000kN3aM, WEL 006-001), and Jahaziel Nieves
+(STF000000ed3kZ, WEL 006-001). All three OneRoster Role fields were blank;
+subsequent direct teacher-profile requests all returned HTTP 500. No Aspen staff
+value was edited. These match Nolan's earlier symptom, but causation for each
+requires a corrected setting and API recheck. The previous class audit stopped
+at the first failed profile within WEL 006-001, so both Jaime and Jahaziel need
+attention even though only Jaime appeared in that execution's first error.
+
+Names inferred from email in earlier chat/report prose were incorrect:
+gnealey is Grace Nealey and jsmith is Jeffrey Smith, confirmed in Aspen's staff
+list. The emails, staff IDs, course IDs and membership findings were unchanged.
+Four additional regression tests cover first-listed creation, primary precedence,
+preservation of existing owners, fallback audit labels and partial lookup failure.
+All 41 local tests pass.
+
+The first-listed policy was deployed after saving Apps Script rollback version 2.
+A fresh clone before deployment matched the prior committed source; a readback
+after deployment exactly matched all 36 prepared files. A live read-only audit
+completed for all 24 sections: the four ambiguous sections expose a selected
+first_listed_primary fallback and retain their warning, while current owners
+remain unchanged and match recorded owners. The two failed-lookup sections still
+expose no selected owner. No additional courses, memberships, term settings or
+staff values were changed during this follow-up.
