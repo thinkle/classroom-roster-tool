@@ -99,3 +99,12 @@ node --test tests/*.test.cjs
 
 These tests use synthetic data and service fakes; they do not call Google APIs.
 See [CHANGELOG.md](CHANGELOG.md) for the change history and live validation notes.
+
+## SIS teacher refresh and audit
+
+See [TEACHER_REFRESH.md](TEACHER_REFRESH.md) for the traced manual/scheduled
+flows, fresh teacher lookup and cache behavior, separate expected-SIS metadata,
+read-only MS T2 Classroom audit, access limits, tests and proposed rollout.
+Metadata refresh preserves recorded ownership, Classroom IDs and history and
+works for disabled terms and already-created courses. The optional teacher
+metadata trigger is not installed automatically.

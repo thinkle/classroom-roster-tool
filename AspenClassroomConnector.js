@@ -16,7 +16,7 @@ function getGoogleClassroomCreateParams(
 ) {
   try {
     // Get the complete SIS data
-    const classroomData = gatherClassroomData(aspenId);
+    const classroomData = typeof aspenId === "object" ? aspenId : gatherClassroomData(aspenId);
 
     // Apply converter if provided
     let convertedData = {};
@@ -289,15 +289,10 @@ function getSISClassesWithFilter(filter = {}) {
 }
 
 
-let cachedClassroomData = {};
+// Class/teacher data is fresh for each action. Callers can pass the resulting
+// object to parameter generation to avoid fetching twice within one action.
 function gatherClassroomData(classId) {
-  if (cachedClassroomData[classId]) {
-    return cachedClassroomData[classId];
-  } else {
-    const data = gatherClassroomDataFromSIS(classId);
-    cachedClassroomData[classId] = data;
-    return data;
-  }
+  return gatherClassroomDataFromSIS(classId);
 }
 
 /**
@@ -353,7 +348,7 @@ function gatherClassroomDataFromSIS(classId) {
         }
         logOperation("AspenClassroomConnector", "gatherClassroomData", `course ok id=${classId}`);
       } catch (error) {
-        // Course fetch failed - continue without course data
+        console.warn(`[Course Lookup ${classId}] ${error.message}`);
       }
     }
 
@@ -365,43 +360,9 @@ function gatherClassroomDataFromSIS(classId) {
     );
     logOperation("AspenClassroomConnector", "gatherClassroomData", `enhanced id=${classId}`);
 
-    // Get teacher information
-    let teacherData = null;
-    const teachersUrl = `${cleanBaseUrl}/classes/${classId}/teachers`;
-    try {
-      const teachersResponse = UrlFetchApp.fetch(teachersUrl, {
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        muteHttpExceptions: true,
-      });
-
-      if (teachersResponse.getResponseCode() === 200) {
-        const teachersResponseData = JSON.parse(
-          teachersResponse.getContentText()
-        );
-        const teachers = teachersResponseData.users || [];
-
-        // Find primary teacher or just take the first one
-        const primaryTeacher = teachers.find(
-          (teacher) => teacher.role === "primary" || teacher.role === "teacher"
-        );
-
-        if (primaryTeacher) {
-          teacherData = primaryTeacher;
-        } else if (teachers.length > 0) {
-          teacherData = teachers[0];
-        }
-      } else {
-        console.warn(
-          `[Teacher Lookup] Aspen returned ${teachersResponse.getResponseCode()} for class ${classId}: ${teachersResponse.getContentText()}`
-        );
-      }
-      logOperation("AspenClassroomConnector", "gatherClassroomData", `teacher ok id=${classId}`);
-    } catch (error) {
-      console.warn(`[Teacher Lookup] Failed for class ${classId}: ${error && error.message ? error.message : error}`);
-    }
+    const teacherAssignment = lookupSISTeacherAssignment(classId,
+      enhancedClass.school && enhancedClass.school.sourcedId);
+    const teacherData = teacherAssignment.owner;
 
     // Map SIS data to Google Classroom format
     const classroomData = mapSISToGoogleClassroom(
@@ -414,6 +375,7 @@ function gatherClassroomDataFromSIS(classId) {
     classroomData.sisClass = enhancedClass;
     classroomData.sisCourse = courseData;
     classroomData.sisTeacher = teacherData;
+    classroomData.teacherAssignment = teacherAssignment;
     logOperation("AspenClassroomConnector", "gatherClassroomData", `mapped id=${classId}`);
 
     return classroomData;

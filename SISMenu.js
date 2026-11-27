@@ -25,6 +25,9 @@ function setupTermMenus(ui) {
     .addItem("Create - IACS", "createSISSyncClasses")
     .addItem("Add Students - IACS", "addSISSyncStudents")
     .addItem("Add Teachers - IACS", "addSISSyncTeachers")
+    .addItem("Refresh SIS Teacher Metadata", "menuRefreshSISTeacherMetadata")
+    .addItem("Audit 2026–27 MS T2 Teachers (read only)", "menuAudit2026MST2Teachers")
+    .addItem("Install Daily Teacher Metadata Refresh", "installSISTeacherMetadataTrigger")
     .addSeparator()
     .addItem("Refresh Course States", "menuRefreshSISCourseStates")
     .addSubMenu(selectedCourseMenu)
@@ -150,8 +153,16 @@ function scheduledCreateSISSyncClasses() {
   allClasses.forEach(sisClass => {
     const existing = classTable.getRow(sisClass.sourcedId);
 
-    // Skip if already created
-    if (existing && existing.syncStatus === "created" && existing.gcId) {
+    try {
+      refreshSISTeacherMetadataForClass(sisClass.sourcedId, extractSchoolId(sisClass));
+    } catch (error) {
+      console.error(`[Scheduled teacher metadata ${sisClass.sourcedId}] ${error.message}`);
+      skipped++;
+      return;
+    }
+
+    // An ID is sufficient to protect a recorded Classroom, regardless of status.
+    if (existing && existing.gcId) {
       alreadyExists++;
       return;
     }

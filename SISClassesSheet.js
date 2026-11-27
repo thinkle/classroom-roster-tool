@@ -36,6 +36,7 @@ function SISClassesSheet() {
         "archiveError",
         "gcStateCheckedAt",
         "gcStateError",
+        ...sisTeacherColumns(),
       ],
       format: function (sheet) {
         const lastColumn = Math.max(1, sheet.getLastColumn());
@@ -84,7 +85,7 @@ function recordSISClass(sisClass, status = "pending", result = null) {
   const existing = classes.getRow(sisClass.sourcedId);
 
   // If this is a preview and the class was already created, DON'T overwrite gcId or status
-  if (status === "preview" && existing && existing.syncStatus === "created" && existing.gcId) {
+  if (status === "preview" && existing && existing.gcId) {
     console.log(`[recordSISClass] Skipping preview for already-created class: ${sisClass.title} (${sisClass.sourcedId})`);
     return; // Don't overwrite created classes with preview data
   }
@@ -102,10 +103,10 @@ function recordSISClass(sisClass, status = "pending", result = null) {
     sisPeriods: (sisClass.periods && sisClass.periods.join) ? sisClass.periods.join(", ") : "",
     gcName: result && result.classroom ? result.classroom.name : (result && result.gcName) || "",
     gcDescription: result && result.gcDescription ? result.gcDescription : "",
-    gcOwnerEmail: (result && (result.ownerId || result.gcOwnerEmail)) ? (result.ownerId || result.gcOwnerEmail) : "",
+    gcOwnerEmail: (result && (result.ownerId || result.gcOwnerEmail)) ? (result.ownerId || result.gcOwnerEmail) : ((existing && existing.gcOwnerEmail) || ""),
     gcCourseState: result && result.classroom ? result.classroom.courseState : (result && (result.courseState || result.gcCourseState)) || "",
     gcGuardiansEnabled: (result && (typeof result.guardiansEnabled !== "undefined" || typeof result.gcGuardiansEnabled !== "undefined")) ? (typeof result.guardiansEnabled !== "undefined" ? result.guardiansEnabled : result.gcGuardiansEnabled) : "",
-    gcId: result && (result.classroom && result.classroom.id ? result.classroom.id : (result.gcId || "")),
+    gcId: (result && (result.classroom && result.classroom.id ? result.classroom.id : result.gcId)) || (existing && existing.gcId) || "",
     lastSyncAttempt: new Date().toISOString(),
     syncStatus: status,
     syncError: (result && (result.syncError || result.error)) ? (result.syncError || result.error) : "",

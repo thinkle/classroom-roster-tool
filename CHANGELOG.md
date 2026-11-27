@@ -86,3 +86,22 @@ been verified as part of this GitHub synchronization.
 
 The existing commits are retained unchanged. Their original titles and dates
 are preserved rather than rewriting history.
+
+## 2026-11-27 — SIS teacher metadata refresh (not deployed)
+
+Separate expected SIS assignments from recorded Classroom ownership; refresh
+metadata before creation/term gates and through a dedicated daily/manual handler.
+Use paginated teacher-only enrollment primary flags, report ambiguous primaries,
+and retain valid snapshots on failed or incomplete lookups. Add a read-only
+24-section MS T2 owner/membership audit, duplicate-ID protection and regression
+coverage. All 37 local tests pass. Live inspection confirmed a blank staff
+OneRoster role for Nolan, current assignments for Mairead, and unresolved teacher
+profile exports; actual Classroom audit is blocked by local HTTP 403 access.
+See TEACHER_REFRESH.md for provenance, evidence limits and rollout requirements,
+including preservation of the remote-only ChristyInvestigation.js. No clasp push
+or live sheet/course/member/term changes were performed.
+
+The user corrected Nolan's role during diagnosis; API rechecks immediately
+returned his profile/email and both WEL 005 T2 teacher users. Added a targeted,
+alias-protected six-course repair at the user's subsequent request. Deployment
+and execution remain subject to lifting the user's original clasp hold.

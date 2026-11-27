@@ -30,6 +30,10 @@ function computeDefaultArchiveDate(termEndDate) {
 function ensureHeaderColumns(sheet, requiredHeaders) {
   const lastColumn = Math.max(1, sheet.getLastColumn());
   const headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(String);
+  const requiredColumns = headers.length + [...new Set(requiredHeaders)].filter(h => !headers.includes(h)).length;
+  if (requiredColumns > sheet.getMaxColumns()) {
+    sheet.insertColumnsAfter(sheet.getMaxColumns(), requiredColumns - sheet.getMaxColumns());
+  }
   let nextColumn = headers.length + 1;
   let added = 0;
 

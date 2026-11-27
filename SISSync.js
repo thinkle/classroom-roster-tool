@@ -27,14 +27,19 @@ function generateBatchId() {
 
 function previewClass(sisClassId, params = {}, converter = null) {
   logOperation("SISSync", "previewClass", `start id=${sisClassId}`);
-  const { sisClass } = gatherClassroomData(sisClassId);
+  const classroomData = gatherClassroomData(sisClassId);
+  const { sisClass } = classroomData;
+  persistSISTeacherAssignment(sisClassId, classroomData.teacherAssignment);
+  if (["api_failure", "unresolved_teacher", "missing_email", "ambiguous_primary"].includes(classroomData.teacherAssignment.status) && !params.ownerId) {
+    throw new Error(`Teacher assignment requires review for ${sisClassId}: ${classroomData.teacherAssignment.status}`);
+  }
   logOperation("SISSync", "previewClass", `gathered id=${sisClassId}`);
   const finalConverter = converter || getDefaultConverter();
   let termResolvedSettings = applyTermSettingsToParams(sisClass, params);
   const effectiveParams = termResolvedSettings.params;
   logOperation("SISSync", "previewClass", `paramsReady id=${sisClassId}`);
   if (termResolvedSettings.createEnabled) {
-    const courseParams = getGoogleClassroomCreateParams(sisClass.sourcedId, effectiveParams, finalConverter);
+    const courseParams = getGoogleClassroomCreateParams(classroomData, effectiveParams, finalConverter);
     // Write planned values into gc* columns without creating a course
     recordSISClass(sisClass, "preview", {
       gcName: courseParams.name || "",
@@ -59,7 +64,14 @@ function previewClasses(filter = {}, params = {}, converter = null) {
   const batchId = generateBatchId();
   const classes = getSISClassesWithFilter(filter);
   logOperation("SISSync", "previewClasses", `fetched classes=${classes.length}`);
-  const results = classes.map(c => previewClass(c.sourcedId, { ...params, batchId }, converter));
+  const results = classes.map(c => {
+    try {
+      return previewClass(c.sourcedId, { ...params, batchId }, converter);
+    } catch (error) {
+      console.error(`[SIS preview ${c.sourcedId}] ${error.message}`);
+      return { success: false, sisClassId: c.sourcedId, error: error.message };
+    }
+  });
   logOperation("SISSync", "previewClasses", `done results=${results.length}`);
   return results;
 }
@@ -70,17 +82,24 @@ function oneOffClassTest() {
 
 function createAndLogCourseIfNotAlreadyCreated(sisClassId, params = {}, converter = null) {
   const existing = getSyncedClass(sisClassId);
-  if (existing && existing.syncStatus === "created" && existing.gcId) {
+  const classroomData = gatherClassroomData(sisClassId);
+  persistSISTeacherAssignment(sisClassId, classroomData.teacherAssignment);
+  if (existing && existing.gcId) {
     return { success: true, alreadyExists: true, sisClassId, classroomId: existing.gcId, message: "Classroom already exists" };
   }
 
-  const classroomData = gatherClassroomData(sisClassId);
   const termResolvedSettings = applyTermSettingsToParams(classroomData.sisClass, params);
 
   if (termResolvedSettings.createEnabled) {
+    if (classroomData.teacherAssignment.status === "api_failure") {
+      throw new Error(`Teacher lookup failed for ${sisClassId}: ${classroomData.teacherAssignment.error}`);
+    }
+    if (["ambiguous_primary", "missing_email", "unresolved_teacher"].includes(classroomData.teacherAssignment.status) && !params.ownerId) {
+      throw new Error(`Teacher assignment requires review for ${sisClassId}: ${classroomData.teacherAssignment.status}`);
+    }
     recordSISClass(classroomData.sisClass, "pending");
     const finalConverter = converter || getDefaultConverter();
-    const courseParams = getGoogleClassroomCreateParams(sisClassId, termResolvedSettings.params, finalConverter);
+    const courseParams = getGoogleClassroomCreateParams(classroomData, termResolvedSettings.params, finalConverter);
 
     // Validate required fields before attempting to create
     if (!courseParams.ownerId) {
