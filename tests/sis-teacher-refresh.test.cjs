@@ -134,3 +134,19 @@ test('a later enrollment API failure cannot expose a partial teacher as an owner
   const {ctx}=harness();ctx.UrlFetchApp={fetch:url=>({getResponseCode:()=>url.includes('/enrollments')?500:200,getContentText:()=>JSON.stringify({users:[teacher('a','a@example.invalid')]})})};
   const result=ctx.lookupSISTeacherAssignment('c','s');assert.equal(result.status,'api_failure');assert.equal(result.owner,null);assert.equal(result.ownerEmail,'');
 });
+test('primary=true aides remain expected members but cannot displace the teacher owner',()=>{
+  const {ctx}=harness();const aide={...teacher('aide','aide@example.invalid'),role:'aide'};
+  const result=ctx.classifySISTeacherAssignment([aide,teacher('lead','lead@example.invalid')],[enrollment('aide'),enrollment('lead')]);
+  assert.equal(result.status,'assigned');assert.equal(result.ownerEmail,'lead@example.invalid');assert.equal(result.ambiguousPrimary,false);assert.equal(result.primaryIds.length,2);assert.equal(result.ownerPrimaryIds.length,1);assert(result.teacherEmails.includes('aide@example.invalid'));
+  api(ctx,[aide,teacher('lead','lead@example.invalid')],[enrollment('aide'),enrollment('lead')]);assert.equal(ctx.lookupSISTeacherAssignment('c','s').ownerEmail,'lead@example.invalid');
+});
+test('aides do not count in teacher ties or become the fallback owner',()=>{
+  const {ctx}=harness();const aide={...teacher('aide','aide@example.invalid'),role:'aide'};
+  const tied=ctx.classifySISTeacherAssignment([aide,teacher('b','b@example.invalid'),teacher('a','a@example.invalid')],[enrollment('aide'),enrollment('a'),enrollment('b')]);assert.equal(tied.ownerEmail,'b@example.invalid');assert.equal(tied.ownerBasis,'first_listed_primary');assert.equal(tied.status,'ambiguous_primary');
+  const onlyAidePrimary=ctx.classifySISTeacherAssignment([aide,teacher('lead','lead@example.invalid')],[enrollment('aide'),enrollment('lead',false)]);assert.equal(onlyAidePrimary.ownerEmail,'lead@example.invalid');assert.equal(onlyAidePrimary.ownerBasis,'sole_teacher');
+});
+test('aide-only classes are a distinct no-teacher-owner condition and cannot create automatically',()=>{
+  const {ctx,row}=harness();const assignment=ctx.classifySISTeacherAssignment([{...teacher('aide','aide@example.invalid'),role:'aide'}],[enrollment('aide')]);
+  assert.equal(assignment.status,'no_teacher_owner');assert.equal(assignment.owner,null);assert.equal(assignment.teacherEmails[0],'aide@example.invalid');
+  row.gcId='';ctx.gatherClassroomData=()=>({sisClass:{sourcedId:'c'},teacherAssignment:assignment});ctx.applyTermSettingsToParams=()=>({createEnabled:true,params:{}});ctx.createGoogleClassroom=()=>assert.fail('must not create for an aide');assert.throws(()=>ctx.createAndLogCourseIfNotAlreadyCreated('c'),/no_teacher_owner/);
+});

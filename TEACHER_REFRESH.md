@@ -270,3 +270,38 @@ first_listed_primary fallback and retain their warning, while current owners
 remain unchanged and match recorded owners. The two failed-lookup sections still
 expose no selected owner. No additional courses, memberships, term settings or
 staff values were changed during this follow-up.
+
+## Aide-role correction and enrollment flag semantics
+
+The user authorized correcting the three blank roles, then clarified that these
+paraprofessionals should use aide. Gabriela Gil and Jaime Sullivan were saved
+as aide in Aspen and verified in the UI. Jahaziel Nieves's saved field also shows
+aide; an initial attempted teacher selection did not persist and was not pursued
+after the correction. API rechecks now return all three staff profiles and both
+class-teacher lists successfully with user role aide. This resolves their former
+HTTP 500 profile export failures.
+
+Aspen nevertheless exports their class enrollments as role teacher and
+primary=true. All three are examples of why enrollment primary alone cannot
+establish lead-teacher status. Expected memberships retain aide-role profiles,
+but owner candidates now require user role teacher. Aide primary flags are
+retained as evidence in primaryIds and excluded from ownerPrimaryIds. A unique
+eligible primary teacher takes precedence; first-listed fallback applies only
+among eligible teacher profiles. An aide-only response is no_teacher_owner,
+not empty/unassigned, and blocks automatic creation unless explicitly overridden.
+Failed lookups still preserve valid snapshots. All 44 synthetic tests pass.
+
+Jahaziel's exported email is jnieves@innovationchater.org (missing the r in
+charter). That separate apparent data-entry error was reported but not changed;
+no Classroom membership was added using it. No staff employment Type, term
+settings, existing Classroom ownership, or membership was modified.
+
+Live verification after the aide correction completed for all 24 MS T2 sections:
+zero failed profile lookups, 20 assigned eligible owners, and four multiple-teacher
+fallbacks. MUS 006-006 has two raw primary flags but one eligible teacher owner
+(Marlana Porter); WEL 006-001 has three raw primary flags but one eligible teacher
+owner (Grace Nealey). Actual owners match recorded owners in every course.
+Aides remain absent from current Classroom teacher membership; no members were
+added during this verification. Jahaziel's apparent email typo remains separate.
+The two-file role-aware code update was deployed with rollback version 3 saved
+first, and all 36 release files were verified by source readback.

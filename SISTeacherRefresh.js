@@ -41,7 +41,11 @@ function classifySISTeacherAssignment(users, enrollments) {
   const primaryIds = [...new Set(active.filter(e => e.primary === true).map(e => e.user && e.user.sourcedId).filter(Boolean))];
   const unresolvedIds = ids.filter(id => !teachers.some(u => u.sourcedId === id));
   const missingEmailIds = teachers.filter(u => !u.email).map(u => u.sourcedId);
-  const candidates = primaryIds.length ? primaryIds : teachers.map(u => u.sourcedId);
+  // Aspen marks aide enrollments role=teacher, primary=true too. Keep aides in
+  // expected membership, but only teacher-role user profiles can select owners.
+  const ownerTeachers = teachers.filter(u => u.role === "teacher");
+  const ownerPrimaryIds = primaryIds.filter(id => ownerTeachers.some(u => u.sourcedId === id));
+  const candidates = ownerPrimaryIds.length ? ownerPrimaryIds : ownerTeachers.map(u => u.sourcedId);
   // A unique primary wins. For ties, use the order in class-teacher users,
   // as requested by the roster administrator; enrollment order is not a rank.
   const owner = teachers.find(u => candidates.includes(u.sourcedId)) || null;
@@ -49,16 +53,17 @@ function classifySISTeacherAssignment(users, enrollments) {
   if (unresolvedIds.length) status = "unresolved_teacher";
   else if (missingEmailIds.length) status = "missing_email";
   else if (!teachers.length) status = "empty";
+  else if (!ownerTeachers.length) status = "no_teacher_owner";
   else if (candidates.length > 1) status = "ambiguous_primary";
   const usable = status === "assigned" || status === "ambiguous_primary";
-  return { status, teachers, primaryIds, unresolvedIds, missingEmailIds,
+  return { status, teachers, primaryIds, ownerPrimaryIds, unresolvedIds, missingEmailIds,
     ambiguousPrimary: candidates.length > 1,
     teacherEmails: [...new Set(teachers.map(u => u.email).filter(Boolean))].sort(),
     ownerEmail: usable && owner ? owner.email : "",
     owner: usable ? owner : null,
     ownerBasis: candidates.length > 1
-      ? (primaryIds.length ? "first_listed_primary" : "first_listed_teacher")
-      : (primaryIds.length ? "enrollment.primary" : "sole_teacher"),
+      ? (ownerPrimaryIds.length ? "first_listed_primary" : "first_listed_teacher")
+      : (ownerPrimaryIds.length ? "enrollment.primary" : (ownerTeachers.length ? "sole_teacher" : "no_eligible_teacher")),
     warning: status === "ambiguous_primary" ? "Multiple owner candidates; using the first listed teacher for new courses" : "",
     teacherResponseEmpty: users.length === 0 };
 }
@@ -70,7 +75,7 @@ function lookupSISTeacherAssignment(classId, schoolId) {
   try {
     const token = authenticateWithSIS();
     users = fetchSISTeacherPages(`/classes/${encodeURIComponent(classId)}/teachers`, "users", token);
-    if (users.some(u => !u || !u.sourcedId || u.role !== "teacher")) throw new Error(`Invalid teacher users for ${classId}`);
+    if (users.some(u => !u || !u.sourcedId || !["teacher", "aide"].includes(u.role))) throw new Error(`Invalid teacher users for ${classId}`);
     if (!schoolId) throw new Error(`Missing school ID for ${classId}`);
     enrollments = fetchSISTeacherPages(`/schools/${encodeURIComponent(schoolId)}/classes/${encodeURIComponent(classId)}/enrollments?filter=${encodeURIComponent("role='teacher'")}`, "enrollments", token);
     if (enrollments.some(e => !e || e.role !== "teacher" || !e.class || e.class.sourcedId !== classId || !e.user || !e.user.sourcedId)) {
@@ -82,7 +87,7 @@ function lookupSISTeacherAssignment(classId, schoolId) {
     for (const id of assignment.unresolvedIds) {
       const data = fetchSISTeacherJSON(`/teachers/${encodeURIComponent(id)}`, token);
       const user = data.user || data;
-      if (user.sourcedId !== id || user.role !== "teacher") throw new Error(`Invalid teacher ${id}`);
+      if (user.sourcedId !== id || !["teacher", "aide"].includes(user.role)) throw new Error(`Invalid teacher ${id}`);
       users.push(user);
     }
     return classifySISTeacherAssignment(users, enrollments);
@@ -161,6 +166,7 @@ function auditSISClassroomTeachers(row, assignment) {
   const reliable = !["api_failure", "unresolved_teacher", "missing_email"].includes(assignment.status);
   if (!reliable) result.unresolved.push(assignment.error || assignment.status);
   if (assignment.ambiguousPrimary) result.unresolved.push("ambiguous_primary");
+  if (assignment.status === "no_teacher_owner") result.unresolved.push("no_teacher_owner");
   if (assignment.ownerEmail && sisTeacherEmail(row.gcOwnerEmail) !== assignment.ownerEmail) {
     result.findings.push(assignment.ambiguousPrimary ? "recorded_owner_differs_from_fallback" : "stale_recorded_owner");
   }

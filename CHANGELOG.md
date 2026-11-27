@@ -131,3 +131,23 @@ Deployed the fallback after saving rollback version 2; verified all 36 files by
 readback. A live read-only 24-section audit confirmed selected fallbacks and
 unchanged existing owners. No extra course creation or membership/staff/term
 changes were performed.
+
+## 2026-11-27 — Correct aide exports and exclude aides from owner selection
+
+With explicit user authorization, saved Gabriela Gil and Jaime Sullivan's
+OneRoster roles as aide; Jahaziel Nieves is also saved as aide. All three profile
+and affected class-teacher API responses now succeed. Aspen still flags their
+enrollments role teacher/primary true, so accept aide user profiles as expected
+members but exclude them from owner selection and primary-owner ambiguity.
+Distinguish aide-only classes from empty responses. All 44 local tests pass.
+Jahaziel's exported email has an apparent domain typo; it was left unchanged.
+
+Live verification after the aide correction completed for all 24 MS T2 sections:
+zero failed profile lookups, 20 assigned eligible owners, and four multiple-teacher
+fallbacks. MUS 006-006 has two raw primary flags but one eligible teacher owner
+(Marlana Porter); WEL 006-001 has three raw primary flags but one eligible teacher
+owner (Grace Nealey). Actual owners match recorded owners in every course.
+Aides remain absent from current Classroom teacher membership; no members were
+added during this verification. Jahaziel's apparent email typo remains separate.
+The two-file role-aware code update was deployed with rollback version 3 saved
+first, and all 36 release files were verified by source readback.
